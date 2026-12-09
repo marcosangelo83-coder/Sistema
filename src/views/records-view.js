@@ -164,6 +164,7 @@ function createFieldControl(
   catalog = null,
   lookups = {}
 ) {
+  if (field.key === 'statusOrcamento') value = formatFieldValue(field, value);
   const label = element('label', 'field-label', field.label);
   let input;
   const listOptions = field.type === 'unit'
@@ -382,6 +383,9 @@ export function valuesFromForm(form, dataset) {
     else fields[field.key] = value;
   }
   if (dataset.id === 'demandas') {
+    if (!['DESPESA_CONTINUADA', 'PROJETO'].includes(fields.tipoDespesa)) {
+      throw new Error('Selecione o Tipo de Iniciativa: Despesa continuada ou Projeto.');
+    }
     for (const [key, newKey] of [['contratacao', 'contratacaoNovo'], ['itemContrato', 'itemContratoNovo']]) {
       if (data.get(key) !== NEW_OPTION) continue;
       const typed = String(data.get(newKey) ?? '').trim();

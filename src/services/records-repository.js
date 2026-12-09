@@ -7,8 +7,16 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { createPublicDemandProjection } from './public-demand-projection.js';
+import { preserveLegacyDemandStatus } from './demand-status.js';
 
 const FIRESTORE_BATCH_SIZE = 240;
+const publicProjectionOptions = {
+  includeEconomicCategory: import.meta.env.VITE_PUBLIC_ECONOMIC_CATEGORY === 'true',
+  useSpreadsheetStatus: import.meta.env.VITE_PUBLIC_SPREADSHEET_STATUS === 'true',
+  includeContractSummary: import.meta.env.VITE_PUBLIC_CONTRACT_SUMMARY === 'true',
+  includeCommitmentAmount: import.meta.env.VITE_PUBLIC_COMMITMENT_AMOUNT === 'true',
+  includeInternalPlan: import.meta.env.VITE_PUBLIC_INTERNAL_PLAN === 'true'
+};
 
 function recordPayload(fields, userId, previous = {}) {
   return {
@@ -51,11 +59,14 @@ export function createRecordsRepository(db) {
       }
 
       const previous = existing.exists() ? existing.data() : {};
-      transaction.set(recordRef, recordPayload(fields, userId, previous));
+      const savedFields = dataset.id === 'demandas'
+        ? preserveLegacyDemandStatus(fields, previous.campos)
+        : fields;
+      transaction.set(recordRef, recordPayload(savedFields, userId, previous));
       if (dataset.id === 'demandas') {
         transaction.set(
           doc(db, 'demandasPublicas', recordId),
-          createPublicDemandProjection(recordId, fields, previous.ativo ?? true)
+          createPublicDemandProjection(recordId, savedFields, previous.ativo ?? true, publicProjectionOptions)
         );
       }
       transaction.set(auditRef, auditPayload(
@@ -83,7 +94,7 @@ export function createRecordsRepository(db) {
       if (dataset.id === 'demandas') {
         transaction.set(
           doc(db, 'demandasPublicas', record.id),
-          createPublicDemandProjection(record.id, current.campos, active)
+          createPublicDemandProjection(record.id, current.campos, active, publicProjectionOptions)
         );
       }
       transaction.set(auditRef, auditPayload(
@@ -113,7 +124,7 @@ export function createRecordsRepository(db) {
         for (const record of chunk) {
           batch.set(
             doc(db, 'demandasPublicas', record.id),
-            createPublicDemandProjection(record.id, record.campos, record.ativo)
+            createPublicDemandProjection(record.id, record.campos, record.ativo, publicProjectionOptions)
           );
         }
         const auditRef = doc(collection(db, 'auditoria'));
@@ -146,7 +157,7 @@ export function createRecordsRepository(db) {
         if (dataset.id === 'demandas') {
           batch.set(
             doc(db, 'demandasPublicas', record.id),
-            createPublicDemandProjection(record.id, record.fields, true)
+            createPublicDemandProjection(record.id, record.fields, true, publicProjectionOptions)
           );
         }
       }

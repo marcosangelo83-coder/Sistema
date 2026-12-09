@@ -35,7 +35,8 @@ import { renderLogin, renderPasswordChange, renderSetup } from './views/auth-vie
 import { renderDashboard } from './views/dashboard-view.js';
 import { renderImportPage } from './views/import-view.js';
 import { listPublicDemands } from './services/public-demands.js';
-import { renderPublicConsultation, renderPublicError } from './views/public-view.js';
+import { publicDashboardRecords } from './services/public-demand-projection.js';
+import { renderPublicConsultation } from './views/public-view.js';
 import {
   budgetLabel,
   openRecordDialog,
@@ -77,6 +78,10 @@ const state = {
   preview: [],
   message: ''
 };
+let publicRenderVersion = 0;
+const spreadsheetPreview = import.meta.env.DEV
+  && new URLSearchParams(window.location.search).get('previa') === 'planilha';
+const spreadsheetPreviewNotice = 'Prévia local da planilha demandas.xlsx. Os valores podem diferir do Firebase e nenhuma alteração é gravada.';
 
 function showNotice(message, kind = 'info') {
   state.message = message;
@@ -239,8 +244,57 @@ async function loadBudgetRecords() {
 }
 
 function renderAuthenticatedApp() {
+  publicRenderVersion += 1;
   const content = renderShell(root, state.user, state.profile, state.page);
   if (content) void renderPage();
+}
+
+async function renderPublicApp() {
+  const version = ++publicRenderVersion;
+  const page = state.page;
+  const content = renderShell(root, null, null, page);
+  if (spreadsheetPreview) updateNotice(content, spreadsheetPreviewNotice);
+  if (page === 'orcamento-restrito') {
+    const heading = element('div', 'page-heading');
+    heading.append(
+      element('p', 'eyebrow', 'Orçamento'),
+      element('h1', '', 'Consulta de orçamento'),
+      element('p', 'muted', 'Os dados orçamentários estão disponíveis apenas para perfis autorizados. Use o menu Acesso restrito para entrar.')
+    );
+    content.append(heading);
+    return;
+  }
+  const loading = element('p', 'muted', 'Carregando dados públicos...');
+  content.append(loading);
+  try {
+    let records;
+    if (import.meta.env.DEV && spreadsheetPreview) {
+      const { listPublicSpreadsheetPreview } = await import('./services/public-spreadsheet-preview.js');
+      records = await listPublicSpreadsheetPreview();
+    } else {
+      records = await listPublicDemands(state.db);
+    }
+    if (version !== publicRenderVersion || !content.isConnected) return;
+    loading.remove();
+    if (page === 'demandas') {
+      renderPublicConsultation(content, records);
+      return;
+    }
+    const publicRepository = {
+      list: async () => publicDashboardRecords(records)
+    };
+    await renderDashboard(
+      content,
+      publicRepository,
+      { perfil: 'PUBLICO' },
+      spreadsheetPreview ? spreadsheetPreviewNotice : '',
+      () => version === publicRenderVersion
+    );
+  } catch (error) {
+    if (version !== publicRenderVersion || !content.isConnected) return;
+    loading.className = 'form-error';
+    loading.textContent = `Não foi possível carregar os dados públicos: ${error.message}`;
+  }
 }
 
 function renderRecords() {
@@ -304,7 +358,8 @@ async function handleClick(event) {
   if (action === 'navigate') {
     state.page = page;
     state.message = '';
-    renderAuthenticatedApp();
+    if (state.user && state.profile) renderAuthenticatedApp();
+    else void renderPublicApp();
     return;
   }
   if (action === 'budget-new-limit') {
@@ -339,6 +394,7 @@ async function handleClick(event) {
     state.message = '';
     try {
       await signOutUser(state.auth);
+      if (window.location.pathname === '/acesso-restrito') window.location.assign('/');
     } catch (error) {
       showNotice(`Não foi possível encerrar a sessão: ${error.message}`, 'error');
     }
@@ -619,6 +675,19 @@ async function handleSubmit(event) {
 }
 
 root.addEventListener('click', (event) => void handleClick(event));
+root.addEventListener('click', (event) => {
+  for (const dropdown of root.querySelectorAll('details[open]')) {
+    if (!dropdown.contains(event.target)) dropdown.open = false;
+  }
+});
+root.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  const dropdown = event.target.closest('details[open]');
+  if (dropdown) {
+    dropdown.open = false;
+    dropdown.querySelector('summary')?.focus();
+  }
+});
 root.addEventListener('submit', (event) => void handleSubmit(event));
 root.addEventListener('input', (event) => {
   if (event.target.matches('[data-action="search-records"]')) renderRecords();
@@ -632,17 +701,12 @@ root.addEventListener('change', (event) => {
 });
 
 async function start() {
-  if (window.location.pathname.replace(/\/$/, '') === '/consulta-publica') {
-    try {
-      const { db } = createFirebaseServices();
-      const publicRecords = await listPublicDemands(db);
-      renderPublicConsultation(root, publicRecords);
-    } catch (error) {
-      renderPublicError(root, error.message);
-    }
+  const path = window.location.pathname.replace(/\/$/, '');
+  if (import.meta.env.DEV && spreadsheetPreview && (path === '' || path === '/consulta-publica')) {
+    if (path === '/consulta-publica') state.page = 'demandas';
+    await renderPublicApp();
     return;
   }
-
   let services;
   try {
     services = createFirebaseServices();
@@ -658,12 +722,22 @@ async function start() {
   state.repository = createRecordsRepository(db);
   state.financialBudget = createFinancialBudgetService(db);
   state.accessProfiles = createAccessProfilesService(db);
+  if (path === '/consulta-publica') {
+    state.page = 'demandas';
+    await renderPublicApp();
+    return;
+  }
   watchSession(auth, async (user) => {
+    publicRenderVersion += 1;
     state.user = user;
     state.profile = null;
     state.financialData = null;
     if (!user) {
-      renderLogin(root, state.message);
+      if (path === '/acesso-restrito' || state.message) renderLogin(root, state.message);
+      else {
+        state.page = 'dashboard';
+        void renderPublicApp();
+      }
       return;
     }
     try {

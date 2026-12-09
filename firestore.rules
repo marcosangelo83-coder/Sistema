@@ -332,17 +332,30 @@ service cloud.firestore {
         && request.resource.data.unidade == publicText(fields.get('unidade', ''))
         && request.resource.data.area == publicText(fields.get('area', ''))
         && request.resource.data.objeto == publicText(fields.get('objetoSistema', ''))
-        && request.resource.data.situacao == (
-          fields.get('statusDemanda', '') is string && fields.get('statusDemanda', '') != ''
-            ? fields.get('statusDemanda', '')
-            : 'NAO_INFORMADA'
-        )
+        && request.resource.data.situacao == (request.resource.data.schemaVersion == 2
+          ? publicText(fields.get('statusOrcamento', ''))
+          : (fields.get('statusDemanda', '') is string && fields.get('statusDemanda', '') != ''
+              ? fields.get('statusDemanda', '')
+              : 'NAO_INFORMADA'))
         && request.resource.data.natureza == publicText(fields.get('tipoDespesa', ''))
+        && (!('categoriaEconomica' in request.resource.data)
+          || request.resource.data.categoriaEconomica == publicText(fields.get('categoriaEconomica', '')))
+        && (!('contratacao' in request.resource.data)
+          || request.resource.data.contratacao == publicText(fields.get('contratacao', '')))
+        && (!('itemContrato' in request.resource.data)
+          || request.resource.data.itemContrato == publicText(fields.get('itemContrato', '')))
+        && (!('planoInterno' in request.resource.data)
+          || request.resource.data.planoInterno == publicText(fields.get('planoInterno', '')))
         && request.resource.data.valorEstimadoCentavos == (
           fields.get('valorEstimadoCentavos', null) is int
             ? fields.get('valorEstimadoCentavos', null)
             : null
         )
+        && (!('valorEmpenhadoCentavos' in request.resource.data)
+          || request.resource.data.valorEmpenhadoCentavos == (
+            fields.get('valorEmpenhadoCentavos', null) is int
+              ? fields.get('valorEmpenhadoCentavos', null) : null
+          ))
         && request.resource.data.urgente == (fields.get('urgente', false) == true)
         && request.resource.data.prazoUrgencia == publicText(fields.get('prazoUrgencia', ''))
         && request.resource.data.ativo == (demand.ativo == true);
@@ -358,12 +371,17 @@ service cloud.firestore {
           'objeto',
           'situacao',
           'natureza',
+          'categoriaEconomica',
+          'contratacao',
+          'itemContrato',
+          'planoInterno',
           'valorEstimadoCentavos',
+          'valorEmpenhadoCentavos',
           'urgente',
           'prazoUrgencia',
           'ativo'
         ])
-        && request.resource.data.schemaVersion == 1
+        && request.resource.data.schemaVersion in [1, 2]
         && request.resource.data.id == recordId
         && request.resource.data.ano is string
         && request.resource.data.unidade is string
@@ -371,8 +389,14 @@ service cloud.firestore {
         && request.resource.data.objeto is string
         && request.resource.data.situacao is string
         && request.resource.data.natureza is string
+        && request.resource.data.get('categoriaEconomica', '') is string
+        && request.resource.data.get('contratacao', '') is string
+        && request.resource.data.get('itemContrato', '') is string
+        && request.resource.data.get('planoInterno', '') is string
         && (request.resource.data.valorEstimadoCentavos == null
           || request.resource.data.valorEstimadoCentavos is int)
+        && (request.resource.data.get('valorEmpenhadoCentavos', null) == null
+          || request.resource.data.valorEmpenhadoCentavos is int)
         && request.resource.data.urgente is bool
         && request.resource.data.prazoUrgencia is string
         && request.resource.data.ativo is bool;
@@ -403,7 +427,11 @@ service cloud.firestore {
           'PLANEJADA',
           'EM_ANDAMENTO',
           'CONCLUIDA',
-          'CANCELADA'
+          'A_EMPENHAR',
+          'EMPENHADA',
+          'CANCELADA',
+          'SUSPENSA',
+          'ENTREGUE'
         ]
         && fields.get('exigenciaLegal', false) is bool
         && fields.get('urgente', false) is bool

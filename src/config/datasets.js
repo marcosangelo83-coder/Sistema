@@ -1,5 +1,6 @@
 ﻿import { BUDGET_LINK_TYPES } from '../services/budget-link.js';
 import { formatCents } from '../utils/money.js';
+import { DEMAND_STATUS_SUGGESTIONS, normalizeDemandStatus } from '../services/demand-status.js';
 
 const text = (key, label, sourceHeader, sourceIndex, options = {}) => ({
   key,
@@ -17,7 +18,7 @@ const money = (key, label, sourceHeader, sourceIndex) => ({
   type: 'money'
 });
 
-const select = (key, label, options) => ({ key, label, type: 'select', options });
+const select = (key, label, options, settings = {}) => ({ key, label, type: 'select', options, ...settings });
 const checkbox = (key, label) => ({ key, label, type: 'checkbox' });
 const date = (key, label) => ({ key, label, type: 'date' });
 const number = (key, label) => ({ key, label, type: 'number' });
@@ -34,7 +35,10 @@ export const SPREADSHEET_DATASETS = [
       text('anoOrcamento', 'Ano', 'Ano Orçamento', 0, { lookup: true }),
       text('unidade', 'Unidade', 'Unidade', 1, { type: 'unit' }),
       text('area', 'Área', 'Área', 2, { lookup: true }),
-      text('statusOrcamento', 'Status / Orçamento', 'Status / Orçamento', 3, { lookup: true }),
+      text('statusOrcamento', 'Situação / Status', 'Status / Orçamento', 3, {
+        lookup: true,
+        suggestions: DEMAND_STATUS_SUGGESTIONS
+      }),
       money('valorEstimadoCentavos', 'Valor Estimado', 'Valor Estimado', 4),
       text('codigoDemanda', 'Cód. Demanda (Siged / clarity)', 'Cód. Demanda (Siged / clarity)', 5),
       text('objetoSistema', 'Objeto/Sistema', 'Objeto/Sistema', 6),
@@ -46,16 +50,10 @@ export const SPREADSHEET_DATASETS = [
       text('ordemServico', 'Ordem de Serviço', 'Ordem de Serviço ', 12, { lookup: true }),
       text('planoInterno', 'Plano Interno', 'Plano Interno', 13, { lookup: true }),
       text('justificativa', 'Justificativa', 'Justificativa', 14),
-      select('statusDemanda', 'Situação da demanda', [
-        ['PLANEJADA', 'Planejada'],
-        ['EM_ANDAMENTO', 'Em andamento'],
-        ['CONCLUIDA', 'Concluída'],
-        ['CANCELADA', 'Cancelada']
-      ]),
-      select('tipoDespesa', 'Natureza', [
+      select('tipoDespesa', 'Tipo de Iniciativa', [
         ['DESPESA_CONTINUADA', 'Despesa continuada'],
         ['PROJETO', 'Projeto']
-      ]),
+      ], { required: true }),
       checkbox('exigenciaLegal', 'Há exigência legal ou de órgão de controle'),
       text('normaLegal', 'Norma / referência legal'),
       checkbox('urgente', 'Demanda urgente'),
@@ -161,6 +159,7 @@ export function getDataset(datasetId) {
 
 export function formatFieldValue(field, value) {
   if (value === null || value === undefined || value === '') return '';
+  if (field.key === 'statusOrcamento') return normalizeDemandStatus(value);
   if (field.type === 'money') return formatCents(value);
   if (field.type === 'checkbox') return value ? 'Sim' : 'Não';
   return String(value);

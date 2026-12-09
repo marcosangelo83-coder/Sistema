@@ -1,4 +1,4 @@
-# Painel de Gestão de Demandas SEGES
+# Painel de Gestão de Iniciativas - SEGES
 
 ## 1.1 Objetivo
 
@@ -53,13 +53,25 @@ A importação usa nome da planilha, aba e número da linha como identificador d
 
 ## Consulta pública
 
-A rota `/consulta-publica` é acessível sem login e permite filtrar e exportar CSV em modo somente leitura. Ela consulta exclusivamente `demandasPublicas`, uma projeção sincronizada pelo sistema que contém apenas ID, ano, unidade, área, objeto, situação, natureza, valor estimado, urgência e prazo. Justificativas, e-mails, notas internas e demais campos completos não são lidos nem exportados por essa tela. Ao reimportar as planilhas de demandas, registros já existentes também têm sua projeção sincronizada sem sobrescrever o cadastro interno.
+A página inicial é pública e apresenta a visão geral de iniciativas e a consulta de demandas em modo somente leitura. O menu superior **Acesso restrito** leva à autenticação; a rota `/consulta-publica` continua disponível diretamente para filtrar e exportar CSV. A área pública consulta exclusivamente `demandasPublicas`, uma projeção sincronizada pelo sistema que contém ID, ano, unidade, área, objeto, situação, tipo de iniciativa, valor estimado, urgência, prazo e, após habilitação, categoria econômica, contratação, item do contrato, valor empenhado e plano interno. Justificativas, e-mails, notas internas e demais campos completos não são lidos nem exportados. Os demais dados orçamentários e cadastros internos continuam restritos aos perfis autorizados.
+
+A **Visão geral** combina busca, seleção múltipla e filtros por coluna com indicadores, resumos e exportação Excel dos registros visíveis. O valor aprovado usa o valor estimado das demandas nessa situação. O valor empenhado soma o campo valor empenhado das demandas empenhadas, em andamento, canceladas, suspensas e entregues; as quatro últimas são seus desdobramentos, não valores adicionais. O valor estimado é o valor aprovado menos o valor empenhado das demandas canceladas. Situações não classificadas não integram esse total. Valores ausentes ou aguardando sincronização são sinalizados; as tabelas avisam acima quando contêm valores parciais. Na área restrita, a tabela analítica inclui todas as colunas da planilha de demandas; na consulta pública, são apresentados apenas os campos compatíveis com a projeção pública.
+
+Os filtros incluem objeto/sistema, plano interno e tipo de iniciativa. O cadastro exige selecionar **Despesa continuada** ou **Projeto**; registros antigos ou importados sem essa informação permanecem não classificados até serem editados. Os cartões **Iniciativas em análise** e **Iniciativas aprovadas** somam o valor estimado das demandas em cada situação; **Iniciativas concluídas** corresponde ao valor empenhado na situação **Entregue**. O resumo por objeto/sistema utiliza os mesmos filtros e cálculos dos demais relatórios.
+
+O cartão **Valor total estimado** indica a fórmula; o botão abaixo dos cartões abre a memória de cálculo com os valores aprovados e cancelados. O detalhamento relaciona todas as demandas após os filtros, os valores estimado e empenhado e a parcela de cada uma na fórmula; valores indisponíveis e situações não classificadas são identificados.
+
+O campo **Situação / Status** corresponde à coluna **Status / Orçamento** da planilha. Ele oferece **Em análise**, **Aprovada**, **Em andamento**, **Empenhada**, **Cancelada**, **Suspensa** e **Entregue**, preservando outros valores importados. Os valores antigos “A empenha” e “A empenhar” são exibidos e agrupados como **Aprovada**, sem alterar os registros originais; variações como “Empenhado” e “Empenhada” também são agrupadas. O antigo campo independente `statusDemanda` permanece preservado nos registros existentes, mas não determina a situação exibida.
+
+O build de produção habilita em `.env.production` as opções públicas de categoria econômica, situação, contratação, valor empenhado e plano interno. Publique as regras atualizadas antes do aplicativo e sincronize as projeções existentes pela reimportação administrativa das planilhas. A reimportação também pode criar registros ainda não existentes; revise a prévia antes de confirmar. Enquanto as projeções antigas não forem sincronizadas, os relatórios indicam dados pendentes ou parciais. Com as configurações ausentes ou `false`, as gravações mantêm o formato anterior compatível com as regras antigas.
+
+Para validar os cartões públicos antes dessa sincronização, inicie o servidor local e acesse `http://127.0.0.1:5173/?previa=planilha` (ajuste a porta conforme exibida no terminal). Essa prévia, disponível somente no servidor de desenvolvimento, usa a planilha local `demandas.xlsx`, não grava no Firebase e pode diferir dos registros atuais da base.
 
 ## Orçamento, reservas e vinculações
 
-O menu **Orçamento** usa coleções separadas para limites, reservas, vinculações financeiras e movimentações; o cadastro de `orcamentos` importado da planilha permanece preservado como origem legada. O disponível é calculado em centavos como limite atualizado menos reservas em aberto e valores vinculados; empenhos são uma parcela do vinculado. `ADMINISTRADOR` cadastra/ajusta limites e `ADMINISTRADOR`/`GESTOR` executam reservas, conversões e registros de empenho. A unidade da demanda deve estar na hierarquia atendida pelo limite.
+Os menus superiores agrupam as funções em **Iniciativas** e **Orçamento**. O módulo **Orçamento** usa coleções separadas para limites, reservas, vinculações financeiras e movimentações; o cadastro de `orcamentos` importado da planilha permanece preservado como origem legada. O disponível é calculado em centavos como limite atualizado menos reservas em aberto e valores vinculados; empenhos são uma parcela do vinculado. `ADMINISTRADOR` cadastra/ajusta limites e `ADMINISTRADOR`/`GESTOR` executam reservas, conversões e registros de empenho. A unidade da demanda deve estar na hierarquia atendida pelo limite.
 
-As transações e as regras correspondentes estão apenas no código local desta branch. Não houve gravação em dados reais, publicação de regras, deploy ou push; valide `firestore.rules` com o Emulator Suite e confirme a matriz de permissões antes de habilitar o módulo em qualquer projeto Firebase.
+Valide `firestore.rules` com o Emulator Suite e confirme a matriz de permissões antes de habilitar o módulo em qualquer projeto Firebase.
 
 ## Acesso e segurança
 

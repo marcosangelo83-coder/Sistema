@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildLookups, unitSiglas } from '../src/services/lookups.js';
+import { getDataset } from '../src/config/datasets.js';
 
 const dataset = {
   id: 'demandas',
@@ -33,5 +34,18 @@ describe('lookups', () => {
     expect(lookups.area).toEqual(['DTPAR']);
     expect(lookups.notaEmpenho).toEqual(['NE1', 'NE2']);
     expect(lookups.categoriaEconomica).toEqual(['Despesas Correntes']);
+  });
+
+  it('oferece novos status sem perder valores existentes de orçamento', () => {
+    const demands = getDataset('demandas');
+    const lookups = buildLookups(demands, [
+      { campos: { statusOrcamento: 'Em elaboração' } },
+      { campos: { statusOrcamento: 'Empenhado' } }
+    ]);
+    expect(lookups.statusOrcamento).toEqual(expect.arrayContaining([
+      'Em análise', 'Aprovada', 'Empenhada', 'Cancelada', 'Suspensa', 'Entregue', 'Em elaboração'
+    ]));
+    expect(lookups.statusOrcamento).not.toContain('Empenhado');
+    expect(demands.fields.some((field) => field.key === 'statusDemanda')).toBe(false);
   });
 });

@@ -1,13 +1,7 @@
 import { element } from '../components/dom.js';
+import { DEMAND_STATUS_SUGGESTIONS } from '../services/demand-status.js';
+import { publicDemandStatus } from '../services/public-demand-projection.js';
 import { formatCents } from '../utils/money.js';
-
-const STATUSES = [
-  ['PLANEJADA', 'Planejada'],
-  ['EM_ANDAMENTO', 'Em andamento'],
-  ['CONCLUIDA', 'Concluída'],
-  ['CANCELADA', 'Cancelada'],
-  ['NAO_INFORMADA', 'Não informada']
-];
 
 export function csvCell(value) {
   const text = String(value ?? '');
@@ -19,7 +13,7 @@ function filteredRecords(records, search, year, status) {
   const needle = search.trim().toLocaleLowerCase('pt-BR');
   return records.filter((record) =>
     (!year || record.ano === year)
-    && (!status || record.situacao === status)
+    && (!status || publicDemandStatus(record) === status)
     && (!needle || [
       record.id,
       record.unidade,
@@ -34,7 +28,7 @@ function renderResults(host, records) {
   const table = element('table', 'data-table');
   const head = element('thead');
   const heading = element('tr');
-  for (const label of ['ID', 'Ano', 'Unidade', 'Área', 'Demanda', 'Situação', 'Natureza', 'Valor estimado', 'Urgente', 'Prazo']) {
+  for (const label of ['ID', 'Ano', 'Unidade', 'Área', 'Demanda', 'Situação', 'Tipo de Iniciativa', 'Valor estimado', 'Urgente', 'Prazo']) {
     heading.append(element('th', '', label));
   }
   head.append(heading);
@@ -48,7 +42,7 @@ function renderResults(host, records) {
   }
   for (const record of records) {
     const row = element('tr');
-    const status = STATUSES.find(([value]) => value === record.situacao)?.[1] || record.situacao || 'Não informada';
+    const status = publicDemandStatus(record);
     const values = [
       record.id,
       record.ano,
@@ -81,7 +75,7 @@ function downloadCsv(records) {
     'Área',
     'Demanda',
     'Situação',
-    'Natureza',
+    'Tipo de Iniciativa',
     'Valor estimado',
     'Urgente',
     'Prazo'
@@ -92,7 +86,7 @@ function downloadCsv(records) {
     record.unidade,
     record.area,
     record.objeto,
-    STATUSES.find(([value]) => value === record.situacao)?.[1] || record.situacao,
+    publicDemandStatus(record),
     record.natureza === 'PROJETO'
       ? 'Projeto'
       : record.natureza === 'DESPESA_CONTINUADA'
@@ -115,19 +109,8 @@ function downloadCsv(records) {
 }
 
 export function renderPublicConsultation(root, records) {
-  root.replaceChildren();
-  const page = element('div', 'public-page');
-  const header = element('header', 'public-header');
-  const brand = element('div', 'brand');
-  brand.append(
-    element('span', 'brand-mark', 'SEGES'),
-    element('div', '', 'Painel de Gestão de Demandas SEGES')
-  );
-  const signInLink = element('a', 'button button-secondary', 'Acesso institucional');
-  signInLink.href = '/';
-  header.append(brand, signInLink);
-
-  const main = element('section', 'public-main');
+  const notice = root.querySelector('[data-notice]');
+  root.replaceChildren(notice);
   const heading = element('div', 'page-heading');
   heading.append(
     element('p', 'eyebrow', 'Acesso aberto · somente leitura'),
@@ -150,17 +133,17 @@ export function renderPublicConsultation(root, records) {
   const statusSelect = element('select', 'field-input filter-input');
   statusSelect.setAttribute('aria-label', 'Filtrar por situação');
   statusSelect.append(new Option('Todas as situações', ''));
-  for (const [value, label] of STATUSES) statusSelect.append(new Option(label, value));
+  const statuses = [...new Set([...DEMAND_STATUS_SUGGESTIONS, ...records.map(publicDemandStatus)])]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  for (const status of statuses) statusSelect.append(new Option(status, status));
   const exportButton = element('button', 'button button-primary', 'Exportar CSV');
   exportButton.type = 'button';
   toolbar.append(search, yearSelect, statusSelect, exportButton);
 
   const resultCount = element('p', 'muted');
   const resultHost = element('div', 'table-host');
-  const notice = element('p', 'muted public-notice', 'Dados publicados para consulta; alterações e cadastros não estão disponíveis nesta página.');
-  main.append(heading, toolbar, resultCount, resultHost, notice);
-  page.append(header, main);
-  root.append(page);
+  const publicNotice = element('p', 'muted public-notice', 'Dados publicados para consulta; alterações e cadastros não estão disponíveis nesta página.');
+  root.append(heading, toolbar, resultCount, resultHost, publicNotice);
 
   const update = () => {
     const visible = filteredRecords(records, search.value, yearSelect.value, statusSelect.value);
@@ -176,18 +159,4 @@ export function renderPublicConsultation(root, records) {
     if (visible.length) downloadCsv(visible);
   });
   update();
-}
-
-export function renderPublicError(root, message) {
-  root.replaceChildren();
-  const panel = element('section', 'setup-panel');
-  panel.append(
-    element('p', 'eyebrow', 'Consulta pública'),
-    element('h1', '', 'Painel de Gestão de Demandas SEGES'),
-    element('p', 'setup-error', message),
-    element('p', 'muted', 'Configure o Firebase para disponibilizar os dados públicos.'),
-    element('a', 'button button-secondary', 'Voltar ao acesso institucional')
-  );
-  panel.lastElementChild.href = '/';
-  root.append(panel);
 }

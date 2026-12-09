@@ -1,3 +1,5 @@
+import { normalizeDemandStatus } from './demand-status.js';
+
 const clean = (value) => String(value ?? '').trim();
 const normalize = (value) => clean(value).toLocaleLowerCase('pt-BR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -19,7 +21,7 @@ export function unitSiglas(unitRecords = []) {
 export function buildLookups(dataset, records = [], { budgetRecords = [], units = [] } = {}) {
   const lookups = { units };
   for (const field of dataset.fields.filter((item) => item.lookup)) {
-    const values = records.map((record) => record.campos?.[field.key]);
+    const values = [...(field.suggestions ?? []), ...records.map((record) => record.campos?.[field.key])];
     const budgetType = dataset.id === 'demandas' ? BUDGET_DOCUMENT_FIELDS[field.key] : null;
     if (budgetType) {
       for (const budget of budgetRecords) {
@@ -29,7 +31,7 @@ export function buildLookups(dataset, records = [], { budgetRecords = [], units 
     if (dataset.id === 'demandas' && field.key === 'categoriaEconomica') {
       for (const budget of budgetRecords) values.push(budget.campos?.categoriaEconomica);
     }
-    lookups[field.key] = unique(values);
+    lookups[field.key] = unique(field.key === 'statusOrcamento' ? values.map(normalizeDemandStatus) : values);
   }
   return lookups;
 }

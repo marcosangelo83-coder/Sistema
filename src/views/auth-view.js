@@ -5,7 +5,7 @@ export function renderSetup(root, error) {
   const panel = element('section', 'setup-panel');
   panel.append(
     element('p', 'eyebrow', 'Configuração inicial'),
-    element('h1', '', 'Painel de Gestão de Demandas SEGES'),
+    element('h1', '', 'Painel de Gestão de Iniciativas - SEGES'),
     element('p', 'setup-error', error.message),
     element('p', '', 'Crie um arquivo .env.local a partir de .env.example e configure os dados do seu projeto Firebase.'),
     element('p', 'muted', 'Nenhuma planilha ou dado pessoal é enviado até a configuração e a autenticação serem concluídas.')
@@ -20,7 +20,7 @@ export function renderLogin(root, message = '') {
   const title = element('div', 'login-heading');
   title.append(
     element('p', 'eyebrow', 'Acesso institucional'),
-    element('h1', '', 'Painel de Gestão de Demandas SEGES'),
+    element('h1', '', 'Painel de Gestão de Iniciativas - SEGES'),
     element('p', 'muted', 'Entre com uma conta Firebase provisionada pela administração.')
   );
 
@@ -50,7 +50,7 @@ export function renderLogin(root, message = '') {
   form.append(emailLabel, passwordLabel, error, submit, forgot);
   panel.append(title, form);
   const publicLink = element('a', 'public-access-link', 'Acessar consulta pública de demandas');
-  publicLink.href = '/consulta-publica';
+  publicLink.href = '/';
   root.append(panel);
   root.append(publicLink);
 }
