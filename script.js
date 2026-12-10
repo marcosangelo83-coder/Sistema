@@ -12,7 +12,8 @@ window.state = {
     Area: [],
     Status: [],
     Categoria: [],
-    Contratacao: []
+    Contratacao: [],
+    CodDemanda: []
   },
   // Filtros do Cabeçalho da Tabela Analítica
   colFilters: {
@@ -67,6 +68,51 @@ function formatBRL(valor) {
   return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
+let demandWorkbook = null;
+let demandSheetName = '';
+let demandRows = new Map();
+let hasUndownloadedChanges = false;
+
+function getSheetColumns(worksheet) {
+  if (!worksheet || !worksheet['!ref']) throw new Error('A planilha está vazia.');
+  const range = XLSX.utils.decode_range(worksheet['!ref']);
+  const columns = new Map();
+  for (let col = range.s.c; col <= range.e.c; col++) {
+    const cell = worksheet[XLSX.utils.encode_cell({ r: range.s.r, c: col })];
+    const name = cell && cell.v != null ? String(cell.v).trim() : '';
+    if (!name) continue;
+    if (columns.has(name) || ['__id', '__proto__', 'constructor', 'prototype'].includes(name)) {
+      throw new Error(`Cabeçalho duplicado ou inválido: ${name}.`);
+    }
+    columns.set(name, col);
+  }
+  return { columns, headerRow: range.s.r, lastRow: range.e.r };
+}
+
+function cleanDemandRow(row) {
+  const cleanRow = {};
+  Object.keys(row).forEach(key => {
+    cleanRow[key.trim()] = row[key];
+  });
+  return cleanRow;
+}
+
+function isDemandRow(row) {
+  const ano = String(row['Ano Orçamento'] || '');
+  return ano !== 'Total' && !ano.includes('Filtros aplicados');
+}
+
+function demandKey(row) {
+  return JSON.stringify(['Unidade', 'Objeto/Sistema', 'Cód. Demanda (Siged / clarity)']
+    .map(field => String(row[field] ?? '').trim().toLocaleLowerCase('pt-BR')));
+}
+
 /* --- 📥 CARREGAMENTO DE DADOS (EXCEL) --- */
 async function loadExcelFromRepo() {
   const filterCounter = document.getElementById('filterCounter');
@@ -82,23 +128,20 @@ async function loadExcelFromRepo() {
     }
 
     const arrayBuffer = await response.arrayBuffer();
-    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+    const workbook = XLSX.read(arrayBuffer, { type: 'array', cellStyles: true });
     const sheetName = workbook.SheetNames[0];
     const worksheet = workbook.Sheets[sheetName];
+    getSheetColumns(worksheet);
     const jsonRecords = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
     if (!jsonRecords || jsonRecords.length === 0) {
       throw new Error("A planilha 'demandas.xlsx' está vazia.");
     }
 
-    const cleanRecords = jsonRecords.filter(row => {
-      const ano = (row['Ano Orçamento'] || '').toString();
-      return ano !== 'Total' && !ano.includes('Filtros aplicados');
-    }).map((row, index) => {
-      const cleanRow = {};
-      Object.keys(row).forEach(k => {
-        cleanRow[k.trim()] = row[k];
-      });
+    const rows = new Map();
+    const cleanRecords = jsonRecords.filter(row => isDemandRow(cleanDemandRow(row))).map((row, index) => {
+      const cleanRow = cleanDemandRow(row);
+      rows.set(index, row.__rowNum__);
       return {
         ...cleanRow,
         __id: index,
@@ -106,6 +149,9 @@ async function loadExcelFromRepo() {
       };
     });
 
+    demandWorkbook = workbook;
+    demandSheetName = sheetName;
+    demandRows = rows;
     initData(cleanRecords);
 
   } catch (error) {
@@ -116,6 +162,132 @@ async function loadExcelFromRepo() {
     }
   }
 }
+
+async function importDemandas(input) {
+  const file = input.files[0];
+  if (!file) return;
+  input.value = '';
+  if (!demandWorkbook) {
+    alert('Aguarde o carregamento da planilha de demandas antes de importar.');
+    return;
+  }
+
+  try {
+    const importedWorkbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const importedSheet = importedWorkbook.Sheets[importedWorkbook.SheetNames[0]];
+    const importedColumns = getSheetColumns(importedSheet).columns;
+    const required = ['Unidade', 'Objeto/Sistema', 'Cód. Demanda (Siged / clarity)', 'Valor Estimado'];
+    const missing = required.filter(field => !importedColumns.has(field));
+    if (missing.length) throw new Error(`Colunas obrigatórias ausentes: ${missing.join(', ')}.`);
+
+    const importedRows = XLSX.utils.sheet_to_json(importedSheet, { defval: '' })
+      .map(row => ({ values: cleanDemandRow(row), rowNumber: row.__rowNum__ + 1 }))
+      .filter(row => isDemandRow(row.values));
+    if (!importedRows.length) throw new Error('A planilha selecionada não contém demandas.');
+
+    importedRows.forEach(({ values, rowNumber }) => {
+      if (Object.keys(values).some(field => !importedColumns.has(field))) {
+        throw new Error('A planilha selecionada contém dados em uma coluna sem cabeçalho.');
+      }
+      if (!String(values['Unidade'] ?? '').trim() || !String(values['Objeto/Sistema'] ?? '').trim()) {
+        throw new Error(`Informe Unidade e Objeto/Sistema na linha ${rowNumber}.`);
+      }
+      const value = values['Valor Estimado'];
+      const text = String(value ?? '').replace(/R\$\s*/g, '').trim();
+      if ((typeof value === 'number' && !Number.isFinite(value)) ||
+          (typeof value !== 'number' && !/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/.test(text))) {
+        throw new Error(`Valor Estimado inválido na linha ${rowNumber}.`);
+      }
+      values['Valor Estimado'] = parseCurrency(value);
+    });
+
+    const records = window.state.rawData.map(row => ({ ...row }));
+    const rows = new Map(demandRows);
+    const existing = new Map();
+    records.forEach((row, index) => {
+      const key = demandKey(row);
+      if (existing.has(key)) throw new Error('A planilha atual contém demandas com a mesma Unidade, Objeto/Sistema e código. Resolva a duplicidade antes de importar.');
+      existing.set(key, index);
+    });
+
+    const sheet = { ...demandWorkbook.Sheets[demandSheetName] };
+    const { columns, headerRow, lastRow } = getSheetColumns(sheet);
+    let nextRow = lastRow + 1;
+    let nextId = records.reduce((max, row) => Math.max(max, row.__id), -1) + 1;
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    importedRows.forEach(({ values }) => {
+      const key = demandKey(values);
+      let index = existing.get(key);
+      if (index !== undefined) {
+        const previous = records[index];
+        const identity = `Unidade: ${values['Unidade']}\nObjeto/Sistema: ${values['Objeto/Sistema']}\nCódigo: ${values['Cód. Demanda (Siged / clarity)'] || '(não informado)'}`;
+        const changedValue = previous['Valor Estimado'] !== values['Valor Estimado'];
+        const question = changedValue
+          ? `O valor estimado é diferente.\nAtual: ${formatBRL(previous['Valor Estimado'])}\nImportado: ${formatBRL(values['Valor Estimado'])}\n\nDeseja atualizar a demanda com os dados importados?`
+          : 'A demanda já existe com o mesmo valor estimado. Deseja substituí-la pelos dados importados?';
+        if (!confirm(`${identity}\n\n${question}`)) {
+          skipped++;
+          return;
+        }
+        records[index] = { ...previous, ...values };
+        updated++;
+      } else {
+        index = records.length;
+        const id = nextId++;
+        records.push({ ...values, __id: id });
+        rows.set(id, nextRow++);
+        existing.set(key, index);
+        added++;
+      }
+
+      const rowNumber = rows.get(records[index].__id);
+      Object.entries(values).forEach(([field, value]) => {
+        if (!columns.has(field)) {
+          const col = columns.size ? Math.max(...columns.values()) + 1 : 0;
+          columns.set(field, col);
+          XLSX.utils.sheet_add_aoa(sheet, [[field]], { origin: { r: headerRow, c: col } });
+        }
+        XLSX.utils.sheet_add_aoa(sheet, [[value]], { origin: { r: rowNumber, c: columns.get(field) } });
+      });
+    });
+
+    if (added || updated) {
+      demandWorkbook.Sheets[demandSheetName] = sheet;
+      demandRows = rows;
+      hasUndownloadedChanges = true;
+      initData(records);
+    }
+    alert(`Importação concluída: ${added} demanda(s) adicionada(s), ${updated} atualizada(s) e ${skipped} mantida(s) sem alteração.\n\nBaixe a planilha atualizada e publique-a manualmente no GitHub.`);
+  } catch (error) {
+    console.error('Erro ao importar demandas:', error);
+    alert(`Não foi possível importar a planilha: ${error.message}`);
+  }
+}
+
+function downloadDemandas() {
+  if (!demandWorkbook) {
+    alert('A planilha de demandas ainda não foi carregada.');
+    return;
+  }
+  try {
+    XLSX.writeFile(demandWorkbook, 'demandas.xlsx', { cellStyles: true });
+    hasUndownloadedChanges = false;
+    alert('Envie o arquivo demandas.xlsx baixado ao repositório Relatorio-Copia no GitHub para publicar as alterações.');
+  } catch (error) {
+    console.error('Erro ao baixar demandas:', error);
+    alert(`Não foi possível baixar a planilha: ${error.message}`);
+  }
+}
+
+window.addEventListener('beforeunload', event => {
+  if (hasUndownloadedChanges) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 
 /* --- 🔄 INICIALIZAÇÃO DOS FILTROS --- */
 function initData(records) {
@@ -140,10 +312,10 @@ function populateTopDropdowns() {
 
     container.innerHTML = uniqueValues.map(val => `
       <label class="flex items-center gap-2 px-1 py-1 hover:bg-gray-50 rounded cursor-pointer text-xs text-gray-700">
-        <input type="checkbox" value="${val}" onchange="handleTopFilterChange('${key}')"
+        <input type="checkbox" value="${escapeHTML(val)}" onchange="handleTopFilterChange('${key}')"
           ${window.state.filters[key].includes(val) ? 'checked' : ''}
           class="rounded text-blue-600 focus:ring-blue-500 h-3.5 w-3.5">
-        <span class="truncate">${val}</span>
+        <span class="truncate">${escapeHTML(val)}</span>
       </label>
     `).join('');
 
@@ -166,10 +338,10 @@ function populateHeaderFilters() {
 
     container.innerHTML = uniqueValues.map(val => `
       <label class="flex items-center gap-2 px-1 py-0.5 hover:bg-gray-100 rounded cursor-pointer text-xs text-gray-700">
-        <input type="checkbox" value="${val}" onchange="handleColFilterChange('${key}')"
+        <input type="checkbox" value="${escapeHTML(val)}" onchange="handleColFilterChange('${key}')"
           ${window.state.colFilters[key].includes(val) ? 'checked' : ''}
           class="rounded text-blue-600 focus:ring-blue-500 h-3 w-3">
-        <span class="truncate">${val}</span>
+        <span class="truncate">${escapeHTML(val)}</span>
       </label>
     `).join('');
   });
@@ -242,6 +414,16 @@ function handleTopFilterChange(key) {
   window.state.filters[key] = checked;
 
   updateTopFilterLabel(key);
+  applyFilters();
+}
+
+function handleDemandCodeFilterChange() {
+  const searchInput = document.getElementById('searchCodDemanda');
+  if (!searchInput) return;
+
+  window.state.filters.CodDemanda = [...new Set(
+    searchInput.value.split(/[,;\n]+/).map(code => code.trim()).filter(Boolean)
+  )];
   applyFilters();
 }
 
@@ -361,6 +543,8 @@ function resetFilters() {
     if (container) container.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
     updateTopFilterLabel(k);
   });
+  const demandCodeSearch = document.getElementById('searchCodDemanda');
+  if (demandCodeSearch) demandCodeSearch.value = '';
 
   Object.keys(window.state.colFilters).forEach(k => {
     window.state.colFilters[k] = [];
@@ -375,6 +559,7 @@ function resetFilters() {
 function notifyStateChange() {
   renderKPIs();
   renderUnitCategoryTable();
+  renderObjectSummaryTable();
   renderSyntheticTable();
   renderContractItemTable();
   renderAnalyticalTable();
@@ -395,7 +580,7 @@ function renderUnitCategoryTable() {
     return;
   }
 
-  const grouped = {};
+  const grouped = Object.create(null);
   let grandTotal = 0;
   let grandCount = 0;
 
@@ -418,7 +603,7 @@ function renderUnitCategoryTable() {
     tr.className = "hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs";
 
     tr.innerHTML = `
-      <td class="px-4 py-2.5 font-medium text-gray-800">${unidade}</td>
+      <td class="px-4 py-2.5 font-medium text-gray-800">${escapeHTML(unidade)}</td>
       <td class="px-4 py-2.5 text-center font-medium">${count}</td>
       <td class="px-4 py-2.5 text-right font-semibold text-gray-900">${formatBRL(totalUnidade)}</td>
     `;
@@ -429,6 +614,71 @@ function renderUnitCategoryTable() {
     <tr>
       <td class="px-4 py-3 font-bold text-gray-800">TOTAL GERAL:</td>
       <td class="px-4 py-3 text-center font-bold text-blue-700">${grandCount}</td>
+      <td class="px-4 py-3 text-right font-bold text-blue-700">${formatBRL(grandTotal)}</td>
+    </tr>
+  `;
+}
+
+function renderObjectSummaryTable() {
+  const tbody = document.getElementById('objectSummaryTableBody');
+  const tfoot = document.getElementById('objectSummaryTableFooter');
+  if (!tbody || !tfoot) return;
+
+  tbody.innerHTML = '';
+  tfoot.innerHTML = '';
+
+  const data = window.state.filteredData;
+  if (data.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="3" class="px-4 py-8 text-center text-gray-400">Nenhum dado disponível para os filtros selecionados.</td></tr>`;
+    return;
+  }
+
+  const units = new Map();
+  let grandTotal = 0;
+  data.forEach(item => {
+    const unit = String(item['Unidade'] ?? '').trim() || '(Não Informado)';
+    const object = String(item['Objeto/Sistema'] ?? '').trim() || '(Não Informado)';
+    const value = item['Valor Estimado'] || 0;
+    if (!units.has(unit)) units.set(unit, new Map());
+    const objects = units.get(unit);
+    objects.set(object, (objects.get(object) || 0) + value);
+    grandTotal += value;
+  });
+
+  [...units.entries()].sort(([a], [b]) => a.localeCompare(b, 'pt-BR')).forEach(([unit, objects]) => {
+    [...objects.entries()].sort(([a], [b]) => a.localeCompare(b, 'pt-BR')).forEach(([object, total]) => {
+      const tr = document.createElement('tr');
+      tr.className = 'hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs';
+
+      [unit, object, formatBRL(total)].forEach((value, cellIndex) => {
+        const td = document.createElement('td');
+        td.className = cellIndex === 2
+          ? 'px-4 py-2.5 text-right font-semibold text-gray-900'
+          : 'px-4 py-2.5 font-medium text-gray-800';
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+
+    const subtotal = [...objects.values()].reduce((sum, value) => sum + value, 0);
+    const subtotalRow = document.createElement('tr');
+    subtotalRow.className = 'bg-slate-50 border-t border-gray-200 text-xs';
+    const label = document.createElement('td');
+    label.colSpan = 2;
+    label.className = 'px-4 py-2.5 font-bold text-gray-800';
+    label.textContent = `SUBTOTAL - ${unit}`;
+    const amount = document.createElement('td');
+    amount.className = 'px-4 py-2.5 text-right font-bold text-blue-700';
+    amount.textContent = formatBRL(subtotal);
+    subtotalRow.appendChild(label);
+    subtotalRow.appendChild(amount);
+    tbody.appendChild(subtotalRow);
+  });
+
+  tfoot.innerHTML = `
+    <tr>
+      <td colspan="2" class="px-4 py-3 font-bold text-gray-800">TOTAL GERAL:</td>
       <td class="px-4 py-3 text-right font-bold text-blue-700">${formatBRL(grandTotal)}</td>
     </tr>
   `;
@@ -476,7 +726,7 @@ function renderSyntheticTable() {
   const grandTotal = data.reduce((sum, item) => sum + (item['Valor Estimado'] || 0), 0);
 
   // Agrupamento por Contratação
-  const grouped = {};
+  const grouped = Object.create(null);
 
   data.forEach(item => {
     const contratacao = (item['Contratação'] && item['Contratação'].toString().trim()) ? item['Contratação'].toString().trim() : '(Não Informado)';
@@ -495,7 +745,7 @@ function renderSyntheticTable() {
     tr.className = "hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs";
 
     tr.innerHTML = `
-      <td class="px-4 py-2.5 font-medium text-gray-800">${contratacao}</td>
+      <td class="px-4 py-2.5 font-medium text-gray-800">${escapeHTML(contratacao)}</td>
       <td class="px-4 py-2.5 text-center font-medium">${row.count}</td>
       <td class="px-4 py-2.5 text-right font-semibold text-gray-900">${formatBRL(row.total)}</td>
       <td class="px-4 py-2.5 text-right text-xs font-semibold text-gray-500">${pct.toFixed(2)}%</td>
@@ -607,23 +857,23 @@ function renderAnalyticalTable() {
                              'bg-gray-100 text-gray-600';
 
     tr.innerHTML = `
-      <td class="px-3 py-2.5">${row['Ano Orçamento'] || '-'}</td>
-      <td class="px-3 py-2.5 font-semibold text-gray-800">${row['Unidade'] || '-'}</td>
-      <td class="px-3 py-2.5">${row['Área'] || '-'}</td>
+      <td class="px-3 py-2.5">${escapeHTML(row['Ano Orçamento'] || '-')}</td>
+      <td class="px-3 py-2.5 font-semibold text-gray-800">${escapeHTML(row['Unidade'] || '-')}</td>
+      <td class="px-3 py-2.5">${escapeHTML(row['Área'] || '-')}</td>
       <td class="px-3 py-2.5">
         <span class="inline-block px-2 py-0.5 text-[11px] rounded-full font-medium ${statusBadgeClass}">
-          ${row['Status / Orçamento'] || 'Não definido'}
+          ${escapeHTML(row['Status / Orçamento'] || 'Não definido')}
         </span>
       </td>
       <td class="px-3 py-2.5 text-right font-semibold text-gray-900">${formatBRL(row['Valor Estimado'])}</td>
-      <td class="px-3 py-2.5 font-mono text-gray-500">${row['Cód. Demanda (Siged / clarity)'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-800 font-medium">${row['Objeto/Sistema'] || '-'}</td>
-      <td class="px-3 py-2.5">${row['Categoria Econômica'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-700">${row['Contratação'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-500">${row['Item do Contrato'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-700 font-mono">${row['Nº Empenho'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-700">${row['Ordem de Serviço'] || '-'}</td>
-      <td class="px-3 py-2.5 text-gray-600 max-w-xs truncate" title="${row['Justificativa'] || ''}">${row['Justificativa'] || '-'}</td>
+      <td class="px-3 py-2.5 font-mono text-gray-500">${escapeHTML(row['Cód. Demanda (Siged / clarity)'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-800 font-medium">${escapeHTML(row['Objeto/Sistema'] || '-')}</td>
+      <td class="px-3 py-2.5">${escapeHTML(row['Categoria Econômica'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-700">${escapeHTML(row['Contratação'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-500">${escapeHTML(row['Item do Contrato'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-700 font-mono">${escapeHTML(row['Nº Empenho'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-700">${escapeHTML(row['Ordem de Serviço'] || '-')}</td>
+      <td class="px-3 py-2.5 text-gray-600 max-w-xs truncate" title="${escapeHTML(row['Justificativa'] || '')}">${escapeHTML(row['Justificativa'] || '-')}</td>
     `;
     tbody.appendChild(tr);
   });
@@ -666,6 +916,7 @@ window.toggleHeaderFilter = toggleHeaderFilter;
 window.filterDropdownOptions = filterDropdownOptions;
 window.filterColOptions = filterColOptions;
 window.handleTopFilterChange = handleTopFilterChange;
+window.handleDemandCodeFilterChange = handleDemandCodeFilterChange;
 window.handleColFilterChange = handleColFilterChange;
 window.selectAllOptions = selectAllOptions;
 window.deselectAllOptions = deselectAllOptions;
@@ -673,6 +924,8 @@ window.selectAllCol = selectAllCol;
 window.deselectAllCol = deselectAllCol;
 window.resetFilters = resetFilters;
 window.exportToExcel = exportToExcel;
+window.importDemandas = importDemandas;
+window.downloadDemandas = downloadDemandas;
 
 /* --- 🚀 INICIALIZAÇÃO --- */
 document.addEventListener('DOMContentLoaded', () => {
