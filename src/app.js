@@ -428,7 +428,7 @@ async function handleClick(event) {
         : isAdministrator(state.profile)
     );
     if (!allowed || (action === 'edit-record' && !record)) {
-      showNotice('Seu perfil não pode alterar esta demanda/unidade.', 'error');
+      showNotice('Seu perfil não pode alterar esta iniciativa/unidade.', 'error');
       return;
     }
     if (['demandas', 'itensContrato'].includes(dataset.id)) await loadContractCatalog();
@@ -472,7 +472,7 @@ async function handleClick(event) {
     if (!(dataset.id === 'demandas'
       ? canManageDemand(state.profile, record)
       : isAdministrator(state.profile))) {
-      showNotice('Seu perfil não pode alterar esta demanda/unidade.', 'error');
+      showNotice('Seu perfil não pode alterar esta iniciativa/unidade.', 'error');
       return;
     }
     const activate = record.ativo === false;
@@ -645,7 +645,7 @@ async function handleSubmit(event) {
       : canCreateDemand(state.profile)
     : isAdministrator(state.profile);
   if (!allowed || (recordId && !currentRecord)) {
-    showNotice('Seu perfil não pode alterar esta demanda/unidade.', 'error');
+    showNotice('Seu perfil não pode alterar esta iniciativa/unidade.', 'error');
     form.closest('dialog')?.close();
     return;
   }

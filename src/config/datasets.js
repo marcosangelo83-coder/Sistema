@@ -28,7 +28,7 @@ export const SPREADSHEET_DATASETS = [
   {
     id: 'demandas',
     collection: 'demandas',
-    label: 'Demandas',
+    label: 'Iniciativas',
     sourceFile: 'demandas.xlsx',
     sourceSheet: 'Export',
     fields: [
@@ -40,7 +40,7 @@ export const SPREADSHEET_DATASETS = [
         suggestions: DEMAND_STATUS_SUGGESTIONS
       }),
       money('valorEstimadoCentavos', 'Valor Estimado', 'Valor Estimado', 4),
-      text('codigoDemanda', 'Cód. Demanda (Siged / clarity)', 'Cód. Demanda (Siged / clarity)', 5),
+      text('codigoDemanda', 'Cód. Iniciativa (Siged / clarity)', 'Cód. Demanda (Siged / clarity)', 5),
       text('objetoSistema', 'Objeto/Sistema', 'Objeto/Sistema', 6),
       text('categoriaEconomica', 'Categoria Econômica', 'Categoria Econômica', 7, { lookup: true }),
       text('contratacao', 'Contratação', 'Contratação', 8, { type: 'contract' }),
@@ -56,7 +56,7 @@ export const SPREADSHEET_DATASETS = [
       ], { required: true }),
       checkbox('exigenciaLegal', 'Há exigência legal ou de órgão de controle'),
       text('normaLegal', 'Norma / referência legal'),
-      checkbox('urgente', 'Demanda urgente'),
+      checkbox('urgente', 'Iniciativa urgente'),
       date('prazoUrgencia', 'Prazo da urgência'),
       longText('justificativaUrgencia', 'Justificativa da urgência'),
       select('vinculoOrcamentario', 'Vínculo orçamentário', BUDGET_LINK_TYPES),

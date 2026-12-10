@@ -3,6 +3,7 @@ import {
   MISSING_VALUE,
   dashboardAmount,
   dashboardCategoryTotals,
+  dashboardExpenseAmounts,
   dashboardPercentage,
   estimatedAmountsByGroup,
   estimatedContribution,
@@ -10,9 +11,10 @@ import {
   statusAmountsByGroup,
   summarizeDashboard
 } from '../src/services/dashboard-report.js';
-import { PRIVATE_COLUMNS } from '../src/views/dashboard-view.js';
+import { annualReportRows, dashboardStatusValues, paginateTable, PRIVATE_COLUMNS } from '../src/views/dashboard-view.js';
 import { normalizeDemandStatus } from '../src/services/demand-status.js';
 import { getDataset } from '../src/config/datasets.js';
+import { formatCents } from '../src/utils/money.js';
 import { valuesFromForm } from '../src/views/records-view.js';
 
 const records = [
@@ -22,12 +24,131 @@ const records = [
 ];
 
 describe('relatórios da visão geral', () => {
-  it('inclui as 15 colunas da planilha e a classificação na tabela analítica restrita', () => {
+  it('separa o relatório anual por tipo, mantendo iniciativas não classificadas e urgências por grupo', () => {
+    const items = [
+      { campos: { anoOrcamento: '2026', tipoDespesa: 'PROJETO', statusOrcamento: 'Aprovada', valorEstimadoCentavos: 10000, urgente: true } },
+      { campos: { anoOrcamento: '2026', tipoDespesa: 'PROJETO', statusOrcamento: 'Em análise', valorEstimadoCentavos: 30000 } },
+      { campos: { anoOrcamento: '2026', tipoDespesa: 'DESPESA_CONTINUADA', statusOrcamento: 'Aprovada', valorEstimadoCentavos: 20000, urgente: true } },
+      { campos: { anoOrcamento: '2026', statusOrcamento: 'Aprovada', valorEstimadoCentavos: 40000 } },
+      { campos: { anoOrcamento: '2025', tipoDespesa: 'PROJETO', statusOrcamento: 'Aprovada', valorEstimadoCentavos: 50000 } }
+    ];
+    const rows = annualReportRows(items);
+    const row = (year, type) => rows.find((item) => item[0] === year && item[1] === type);
+    expect(row('2026', 'Projeto')).toEqual([
+      '2026', 'Projeto', '2', formatCents(30000), formatCents(10000), 'Indisponível',
+      formatCents(0), formatCents(0), formatCents(0), '1'
+    ]);
+    expect(row('2026', 'Despesa continuada')[4]).toBe(formatCents(20000));
+    expect(row('2026', 'Despesa continuada')[9]).toBe('1');
+    expect(row('2026', 'Não classificada')[4]).toBe(formatCents(40000));
+    expect(row('2025', 'Projeto')[4]).toBe(formatCents(50000));
+    const filtered = filterDashboardRecords(items, { tipoDespesa: new Set(['PROJETO']) }, {}, '', []);
+    expect(annualReportRows(filtered)).toHaveLength(2);
+  });
+
+  it('usa a terminologia de iniciativas sem alterar o cabeçalho esperado na importação', () => {
+    const dataset = getDataset('demandas');
+    const field = dataset.fields.find((item) => item.key === 'codigoDemanda');
+    expect(dataset.label).toBe('Iniciativas');
+    expect(field.label).toBe('Cód. Iniciativa (Siged / clarity)');
+    expect(field.sourceHeader).toBe('Cód. Demanda (Siged / clarity)');
+  });
+
+  it('pagina linhas sem perder registros e apresenta o estado vazio', () => {
+    class TestElement {
+      constructor(tag) {
+        this.tagName = tag;
+        this.children = [];
+        this.attributes = {};
+        this.events = {};
+      }
+      append(...children) { this.children.push(...children); }
+      replaceChildren(...children) { this.children = children; }
+      setAttribute(key, value) { this.attributes[key] = value; }
+      addEventListener(name, callback) { this.events[name] = callback; }
+      focus() {}
+      click() { if (!this.disabled) this.events.click(); }
+    }
+    vi.stubGlobal('document', { createElement: (tag) => new TestElement(tag) });
+    try {
+      const body = new TestElement('tbody');
+      const renderRow = (item) => {
+        const row = new TestElement('tr');
+        row.value = item;
+        return row;
+      };
+      const controls = paginateTable(body, Array.from({ length: 23 }, (_, index) => index + 1),
+        renderRow, 2, 'Nenhum registro', 'Teste');
+      const [status, buttons] = controls.children;
+      const [previous, next] = buttons.children;
+      expect(body.children.map((row) => row.value)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(previous.disabled).toBe(true);
+      next.click();
+      expect(body.children.map((row) => row.value)).toEqual([11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+      next.click();
+      expect(body.children.map((row) => row.value)).toEqual([21, 22, 23]);
+      expect(status.textContent).toContain('Página 3 de 3');
+      expect(next.disabled).toBe(true);
+      previous.click();
+      expect(body.children[0].value).toBe(11);
+      expect(paginateTable(body, [1], renderRow, 2, 'Nenhum registro', 'Teste')).toBeNull();
+      expect(body.children[0].value).toBe(1);
+      expect(paginateTable(body, [], renderRow, 2, 'Nenhum registro', 'Teste')).toBeNull();
+      expect(body.children[0].children[0].textContent).toBe('Nenhum registro');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('inclui as colunas da planilha, exceto valor empenhado, na tabela e exportação restritas', () => {
     expect(PRIVATE_COLUMNS.map(([key]) => key)).toEqual([
       'anoOrcamento', 'unidade', 'area', 'statusOrcamento', 'valorEstimadoCentavos',
       'codigoDemanda', 'objetoSistema', 'categoriaEconomica', 'contratacao', 'itemContrato',
-      'notaEmpenho', 'valorEmpenhadoCentavos', 'ordemServico', 'planoInterno', 'justificativa', 'tipoDespesa'
+      'notaEmpenho', 'ordemServico', 'planoInterno', 'justificativa', 'tipoDespesa'
     ]);
+  });
+
+  it('filtra pelo código da demanda e combina o filtro com a busca', () => {
+    const items = [
+      { campos: { codigoDemanda: 'SIGED-123', unidade: 'A' } },
+      { campos: { codigoDemanda: 'SIGED-456', unidade: 'A' } }
+    ];
+    expect(filterDashboardRecords(items, { codigoDemanda: new Set(['SIGED-123']) }, {}, 'a', ['unidade']))
+      .toEqual([items[0]]);
+  });
+
+  it('apresenta os mesmos valores das seis situações para totais e grupos', () => {
+    const items = [
+      { campos: { unidade: 'A', statusOrcamento: 'Em análise', valorEstimadoCentavos: 100 } },
+      { campos: { unidade: 'A', statusOrcamento: 'Aprovada', valorEstimadoCentavos: 200 } },
+      { campos: { unidade: 'A', statusOrcamento: 'Em andamento', valorEmpenhadoCentavos: 999 } },
+      { campos: { unidade: 'A', statusOrcamento: 'Suspensa', valorEmpenhadoCentavos: 300 } },
+      { campos: { unidade: 'A', statusOrcamento: 'Cancelada', valorEmpenhadoCentavos: 400 } },
+      { campos: { unidade: 'A', statusOrcamento: 'Entregue', valorEmpenhadoCentavos: 500 } },
+      { campos: { unidade: 'B', statusOrcamento: 'Cancelada', valorEmpenhadoCentavos: 600 } }
+    ];
+    const filtered = filterDashboardRecords(items, { unidade: new Set(['A']) }, {}, '', []);
+    const expected = [
+      formatCents(100), formatCents(200), 'Indisponível',
+      formatCents(300), formatCents(400), formatCents(500)
+    ];
+    expect(dashboardStatusValues(statusAmountsByGroup(filtered, []), [])).toEqual(expected);
+    expect(dashboardStatusValues(statusAmountsByGroup(items, ['unidade']), ['A'])).toEqual(expected);
+    expect(dashboardStatusValues(statusAmountsByGroup(items, ['unidade']), ['B'])[4]).toBe(formatCents(600));
+  });
+
+  it('totaliza capital e correntes com as mesmas regras dos cartões, sem outras categorias', () => {
+    const items = [
+      { campos: { statusOrcamento: 'Aprovada', categoriaEconomica: 'Despesas de Capital', valorEstimadoCentavos: 10000 } },
+      { campos: { statusOrcamento: 'Aprovada', categoriaEconomica: 'Despesas Correntes', valorEstimadoCentavos: 25000 } },
+      { campos: { statusOrcamento: 'Aprovada', categoriaEconomica: 'Outra', valorEstimadoCentavos: 50000 } },
+      { campos: { statusOrcamento: 'Aprovada', categoriaEconomica: 'Despesas Correntes' } }
+    ];
+    const result = dashboardExpenseAmounts(items);
+    expect(result.capital.total).toBe(10000n);
+    expect(result.current.total).toBe(25000n);
+    expect(result.total.total).toBe(35000n);
+    expect(result.total.missing).toBe(1);
   });
 
   it('combina seleção múltipla, filtros de coluna e busca, inclusive valores não informados', () => {

@@ -127,6 +127,17 @@ export function dashboardCategoryTotals(records, isPublic) {
   };
 }
 
+export function dashboardExpenseAmounts(records) {
+  const amountsFor = (items) => estimatedAmountsByGroup(items, []).get('[]')?.get('total');
+  const capital = records.filter((record) => economicCategory(record) === 'capital');
+  const current = records.filter((record) => economicCategory(record) === 'current');
+  return {
+    capital: amountsFor(capital),
+    current: amountsFor(current),
+    total: amountsFor([...capital, ...current])
+  };
+}
+
 export function dashboardPercentage(amount, total) {
   if (total === 0n) return '0,00%';
   const scaled = amount * 10000n;

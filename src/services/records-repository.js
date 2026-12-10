@@ -15,7 +15,8 @@ const publicProjectionOptions = {
   useSpreadsheetStatus: import.meta.env.VITE_PUBLIC_SPREADSHEET_STATUS === 'true',
   includeContractSummary: import.meta.env.VITE_PUBLIC_CONTRACT_SUMMARY === 'true',
   includeCommitmentAmount: import.meta.env.VITE_PUBLIC_COMMITMENT_AMOUNT === 'true',
-  includeInternalPlan: import.meta.env.VITE_PUBLIC_INTERNAL_PLAN === 'true'
+  includeInternalPlan: import.meta.env.VITE_PUBLIC_INTERNAL_PLAN === 'true',
+  includeSpreadsheetDetails: import.meta.env.VITE_PUBLIC_SPREADSHEET_DETAILS === 'true'
 };
 
 function recordPayload(fields, userId, previous = {}) {

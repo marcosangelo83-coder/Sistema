@@ -108,7 +108,7 @@ export async function renderDatasetPage(
   const description = dataset.id === 'usuarios'
     ? 'Cadastro importado da planilha. Estes registros não criam nem alteram contas de autenticação.'
     : dataset.id === 'demandas' && profile.perfil !== 'ADMINISTRADOR'
-      ? 'Você pode consultar todas as demandas; alterações ficam limitadas às unidades autorizadas no seu perfil.'
+      ? 'Você pode consultar todas as iniciativas; alterações ficam limitadas às unidades autorizadas no seu perfil.'
     : 'Cadastros persistidos no Firestore, com alteração rastreada.';
   heading.append(
     element('p', 'eyebrow', 'Cadastro'),
@@ -124,7 +124,7 @@ export async function renderDatasetPage(
   search.dataset.action = 'search-records';
   toolbar.append(search);
   if (permissions.canCreate) {
-    const label = dataset.id === 'demandas' ? 'Nova demanda' : 'Novo cadastro';
+    const label = dataset.id === 'demandas' ? 'Nova iniciativa' : 'Novo cadastro';
     toolbar.append(actionButton(label, 'new-record', 'button button-primary', dataset.id));
   }
   const inactiveLabel = element('label', 'checkbox-label', 'Mostrar inativos');

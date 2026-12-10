@@ -49,7 +49,7 @@ export function renderLogin(root, message = '') {
   forgot.dataset.action = 'forgot-password';
   form.append(emailLabel, passwordLabel, error, submit, forgot);
   panel.append(title, form);
-  const publicLink = element('a', 'public-access-link', 'Acessar consulta pública de demandas');
+  const publicLink = element('a', 'public-access-link', 'Acessar consulta pública de iniciativas');
   publicLink.href = '/';
   root.append(panel);
   root.append(publicLink);

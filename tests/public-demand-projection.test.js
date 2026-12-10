@@ -68,6 +68,26 @@ describe('createPublicDemandProjection', () => {
     expect(newRecord.campos).toMatchObject({ contratacao: 'Contrato A', itemContrato: '' });
   });
 
+  it('publishes spreadsheet details when enabled and distinguishes pending data from empty fields', () => {
+    const fields = {
+      codigoDemanda: 'SIGED-123', notaEmpenho: 'NE-1', ordemServico: 'OS-1',
+      justificativa: 'Descrição pública', normaLegal: 'fora da planilha'
+    };
+    const old = createPublicDemandProjection('old', fields);
+    const projection = createPublicDemandProjection('new', fields, true, { includeSpreadsheetDetails: true });
+    const empty = createPublicDemandProjection('empty', {}, true, { includeSpreadsheetDetails: true });
+    expect(old).not.toHaveProperty('codigoDemanda');
+    expect(projection).toMatchObject({
+      codigoDemanda: 'SIGED-123', notaEmpenho: 'NE-1', ordemServico: 'OS-1',
+      justificativa: 'Descrição pública'
+    });
+    expect(projection).not.toHaveProperty('normaLegal');
+    const [oldRecord, newRecord, emptyRecord] = publicDashboardRecords([old, projection, empty]);
+    expect(oldRecord.campos.codigoDemanda).toBe('Aguardando sincronização');
+    expect(newRecord.campos.justificativa).toBe('Descrição pública');
+    expect(emptyRecord.campos.codigoDemanda).toBe('');
+  });
+
   it('distinguishes an unsynchronized commitment amount from an explicitly empty or zero amount', () => {
     const old = createPublicDemandProjection('old', { valorEmpenhadoCentavos: 12345 });
     const empty = createPublicDemandProjection('empty', {}, true, { includeCommitmentAmount: true });
@@ -82,7 +102,7 @@ describe('createPublicDemandProjection', () => {
   });
 
   describe('publicDashboardRecords', () => {
-    it('adapts public fields for the shared dashboard without exposing other fields', () => {
+    it('adapts published spreadsheet fields for the shared dashboard', () => {
       expect(publicDashboardRecords([{
         id: 'publica-1',
         schemaVersion: 2,
@@ -95,7 +115,7 @@ describe('createPublicDemandProjection', () => {
         prazoUrgencia: '2026-12-15',
         valorEstimadoCentavos: 123450,
         objeto: 'Objeto público',
-        justificativa: 'Não deve aparecer no painel'
+        justificativa: 'Justificativa publicada'
       }])).toEqual([{
         id: 'publica-1',
         ativo: true,
@@ -107,6 +127,10 @@ describe('createPublicDemandProjection', () => {
           objetoSistema: 'Objeto público',
           statusOrcamento: 'Suspensa',
           tipoDespesa: 'PROJETO',
+          codigoDemanda: 'Aguardando sincronização',
+          notaEmpenho: 'Aguardando sincronização',
+          ordemServico: 'Aguardando sincronização',
+          justificativa: 'Justificativa publicada',
           planoInterno: 'Aguardando sincronização',
           urgente: true,
           prazoUrgencia: '2026-12-15',

@@ -62,7 +62,7 @@ export function renderShell(root, user, profile, page) {
   navigation.setAttribute('aria-label', 'Navegação principal');
   const initiativeItems = [
     { id: 'dashboard', label: 'Visão geral' },
-    { id: 'demandas', label: 'Demandas' },
+    { id: 'demandas', label: 'Iniciativas' },
     ...(isAdministrator
       ? DATASETS
         .filter((dataset) => !['demandas', 'orcamentos', 'itensContrato'].includes(dataset.id))

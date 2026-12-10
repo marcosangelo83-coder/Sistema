@@ -32,6 +32,14 @@ function renderMenus(profile) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('navegação por módulos', () => {
+  it('apresenta o cadastro como iniciativas mantendo o identificador existente', () => {
+    vi.stubGlobal('document', { createElement: (tag) => new TestElement(tag) });
+    const root = new TestElement('main');
+    renderShell(root, null, null, 'dashboard');
+    const item = descendants(root).find((node) => node.dataset.page === 'demandas');
+    expect(item.textContent).toBe('Iniciativas');
+  });
+
   it('oferece consulta pública e mantém dados de orçamento restritos', () => {
     expect(renderMenus(null)).toEqual([
       { label: 'Iniciativas', pages: ['dashboard', 'demandas'] },

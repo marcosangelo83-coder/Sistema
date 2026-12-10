@@ -137,13 +137,13 @@ export function createFinancialBudgetService(db) {
         throw new Error('O limite orçamentário não existe ou está inativo.');
       }
       if (!demandSnapshot.exists() || demandSnapshot.data().ativo === false) {
-        throw new Error('A demanda não existe ou está inativa.');
+        throw new Error('A iniciativa não existe ou está inativa.');
       }
       const limit = limitSnapshot.data();
       const demand = demandSnapshot.data();
       const demandUnit = String(demand.campos?.unidade ?? '').trim();
       if (!demandUnit || !limit.campos?.unidadesAtendidas?.includes(demandUnit)) {
-        throw new Error('A unidade da demanda não pertence à hierarquia atendida por este limite.');
+        throw new Error('A unidade da iniciativa não pertence à hierarquia atendida por este limite.');
       }
       const before = limit.campos;
       const after = reserveBudgetTotals(before, amount);

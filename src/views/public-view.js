@@ -28,14 +28,14 @@ function renderResults(host, records) {
   const table = element('table', 'data-table');
   const head = element('thead');
   const heading = element('tr');
-  for (const label of ['ID', 'Ano', 'Unidade', 'Área', 'Demanda', 'Situação', 'Tipo de Iniciativa', 'Valor estimado', 'Urgente', 'Prazo']) {
+  for (const label of ['ID', 'Ano', 'Unidade', 'Área', 'Iniciativa', 'Situação', 'Tipo de Iniciativa', 'Valor estimado', 'Urgente', 'Prazo']) {
     heading.append(element('th', '', label));
   }
   head.append(heading);
   const body = element('tbody');
   if (!records.length) {
     const row = element('tr');
-    const empty = element('td', 'empty-state', 'Nenhuma demanda encontrada.');
+    const empty = element('td', 'empty-state', 'Nenhuma iniciativa encontrada.');
     empty.colSpan = 10;
     row.append(empty);
     body.append(row);
@@ -73,7 +73,7 @@ function downloadCsv(records) {
     'Ano',
     'Unidade',
     'Área',
-    'Demanda',
+    'Iniciativa',
     'Situação',
     'Tipo de Iniciativa',
     'Valor estimado',
@@ -101,7 +101,7 @@ function downloadCsv(records) {
   const url = URL.createObjectURL(blob);
   const link = element('a');
   link.href = url;
-  link.download = 'demandas-seges.csv';
+  link.download = 'iniciativas-seges.csv';
   document.body.append(link);
   link.click();
   link.remove();
@@ -114,15 +114,15 @@ export function renderPublicConsultation(root, records) {
   const heading = element('div', 'page-heading');
   heading.append(
     element('p', 'eyebrow', 'Acesso aberto · somente leitura'),
-    element('h1', '', 'Consulta pública de demandas'),
-    element('p', 'muted', 'Consulte e exporte o resumo público das demandas. Informações internas e justificativas não são exibidas.')
+    element('h1', '', 'Consulta pública de iniciativas'),
+    element('p', 'muted', 'Consulte e exporte o resumo público das iniciativas. A visão geral apresenta o detalhamento da planilha.')
   );
 
   const toolbar = element('section', 'public-toolbar');
   const search = element('input', 'field-input search-input');
   search.type = 'search';
   search.placeholder = 'Buscar ID, unidade, área ou objeto';
-  search.setAttribute('aria-label', 'Buscar demandas públicas');
+  search.setAttribute('aria-label', 'Buscar iniciativas públicas');
   const yearSelect = element('select', 'field-input filter-input');
   yearSelect.setAttribute('aria-label', 'Filtrar por ano');
   yearSelect.append(new Option('Todos os anos', ''));
@@ -147,7 +147,7 @@ export function renderPublicConsultation(root, records) {
 
   const update = () => {
     const visible = filteredRecords(records, search.value, yearSelect.value, statusSelect.value);
-    resultCount.textContent = `${visible.length} demanda(s)`;
+    resultCount.textContent = `${visible.length} iniciativa(s)`;
     renderResults(resultHost, visible);
     exportButton.disabled = visible.length === 0;
   };

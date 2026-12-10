@@ -14,7 +14,8 @@ export async function listPublicSpreadsheetPreview(fetchSpreadsheet = fetch) {
       useSpreadsheetStatus: true,
       includeContractSummary: true,
       includeCommitmentAmount: true,
-      includeInternalPlan: true
+      includeInternalPlan: true,
+      includeSpreadsheetDetails: true
     })
   );
 }

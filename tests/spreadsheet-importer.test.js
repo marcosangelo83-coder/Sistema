@@ -33,7 +33,7 @@ describe('mapRowsToRecords', () => {
   });
 
   describe('prévia pública local da planilha', () => {
-    it('projeta categoria e valores sem expor campos internos', async () => {
+    it('projeta os detalhes da planilha para a prévia pública', async () => {
       const dataset = getDataset('demandas');
       const workbook = new ExcelJS.Workbook();
       const sheet = workbook.addWorksheet(dataset.sourceSheet);
@@ -43,7 +43,7 @@ describe('mapRowsToRecords', () => {
       row[3] = 'Suspenso';
       row[4] = 123.45;
       row[7] = 'Despesas Correntes';
-      row[14] = 'Informação interna';
+      row[14] = 'Justificativa da demanda';
       sheet.addRow(row);
       const buffer = await workbook.xlsx.writeBuffer();
       const fetchSpreadsheet = vi.fn(async () => ({ ok: true, arrayBuffer: async () => buffer }));
@@ -55,9 +55,9 @@ describe('mapRowsToRecords', () => {
         schemaVersion: 2,
         situacao: 'Suspenso',
         categoriaEconomica: 'Despesas Correntes',
-        valorEstimadoCentavos: 12345
+        valorEstimadoCentavos: 12345,
+        justificativa: 'Justificativa da demanda'
       });
-      expect(records[0]).not.toHaveProperty('justificativa');
     });
 
     it('informa falha de leitura em vez de mostrar totais vazios', async () => {

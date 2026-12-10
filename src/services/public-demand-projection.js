@@ -7,7 +7,7 @@ function publicText(value) {
 export function createPublicDemandProjection(
   id, fields = {}, ativo = true,
   { includeEconomicCategory = false, useSpreadsheetStatus = false, includeContractSummary = false,
-    includeCommitmentAmount = false, includeInternalPlan = false } = {}
+    includeCommitmentAmount = false, includeInternalPlan = false, includeSpreadsheetDetails = false } = {}
 ) {
   const amount = fields.valorEstimadoCentavos;
   return {
@@ -27,6 +27,12 @@ export function createPublicDemandProjection(
       itemContrato: publicText(fields.itemContrato)
     } : {}),
     ...(includeInternalPlan ? { planoInterno: publicText(fields.planoInterno) } : {}),
+    ...(includeSpreadsheetDetails ? {
+      codigoDemanda: publicText(fields.codigoDemanda),
+      notaEmpenho: publicText(fields.notaEmpenho),
+      ordemServico: publicText(fields.ordemServico),
+      justificativa: publicText(fields.justificativa)
+    } : {}),
     valorEstimadoCentavos: Number.isSafeInteger(amount) ? amount : null,
     ...(includeCommitmentAmount ? {
       valorEmpenhadoCentavos: Number.isSafeInteger(fields.valorEmpenhadoCentavos) ? fields.valorEmpenhadoCentavos : null
@@ -54,6 +60,10 @@ export function publicDashboardRecords(records) {
       objetoSistema: record.objeto,
       statusOrcamento: publicDemandStatus(record),
       tipoDespesa: record.natureza,
+      codigoDemanda: Object.hasOwn(record, 'codigoDemanda') ? record.codigoDemanda : PUBLIC_STATUS_PENDING,
+      notaEmpenho: Object.hasOwn(record, 'notaEmpenho') ? record.notaEmpenho : PUBLIC_STATUS_PENDING,
+      ordemServico: Object.hasOwn(record, 'ordemServico') ? record.ordemServico : PUBLIC_STATUS_PENDING,
+      justificativa: Object.hasOwn(record, 'justificativa') ? record.justificativa : PUBLIC_STATUS_PENDING,
       planoInterno: Object.hasOwn(record, 'planoInterno') ? record.planoInterno : PUBLIC_STATUS_PENDING,
       ...(Object.hasOwn(record, 'categoriaEconomica') ? { categoriaEconomica: record.categoriaEconomica } : {}),
       ...(Object.hasOwn(record, 'contratacao') ? { contratacao: record.contratacao } : {}),

@@ -122,7 +122,7 @@ export function openBudgetDialog(root, action, record, { limits = [], demands = 
   const titleByAction = {
     'budget-new-limit': 'Cadastrar limite orçamentário',
     'budget-adjust': 'Movimentar limite orçamentário',
-    'budget-reserve': 'Reservar orçamento para demanda',
+    'budget-reserve': 'Reservar orçamento para iniciativa',
     'budget-convert': 'Converter reserva em vinculação',
     'budget-commitment': 'Registrar empenho formal',
     'budget-release': 'Cancelar reserva'
@@ -166,12 +166,12 @@ export function openBudgetDialog(root, action, record, { limits = [], demands = 
         `${demand.id} — ${demand.campos?.unidade ?? ''} — ${demand.campos?.objetoSistema ?? ''}`
       ]);
     controls.append(
-      selectField('demandaId', 'Demanda', eligible),
+      selectField('demandaId', 'Iniciativa', eligible),
       moneyField('valor', 'Valor da reserva'),
       textAreaField('justificativa', 'Justificativa')
     );
     if (!eligible.length) {
-      controls.prepend(element('p', 'form-error', 'Não há demandas ativas na hierarquia deste limite.'));
+      controls.prepend(element('p', 'form-error', 'Não há iniciativas ativas na hierarquia deste limite.'));
     }
   } else if (action === 'budget-convert') {
     form.dataset.reservation = record.id;
@@ -320,7 +320,7 @@ function renderReservations(reservations, demands, limits) {
   ]));
   const limitNames = new Map(limits.map((limit) => [limit.id, limitLabel(limit)]));
   const card = section('Reservas', 'Valores separados do saldo disponível até conversão ou cancelamento.');
-  const table = tableWithHeaders(['Limite', 'Demanda', 'Valor', 'Situação', 'Justificativa', 'Ações']);
+  const table = tableWithHeaders(['Limite', 'Iniciativa', 'Valor', 'Situação', 'Justificativa', 'Ações']);
   const body = table.querySelector('tbody');
   if (!reservations.length) appendEmpty(body, 6, 'Nenhuma reserva registrada.');
   for (const record of [...reservations].sort(byCreatedDescending)) {
@@ -353,7 +353,7 @@ function renderLinkages(linkages, demands, limits) {
   const limitNames = new Map(limits.map((limit) => [limit.id, limitLabel(limit)]));
   const card = section('Vinculações e empenhos', 'O empenho formal é registrado separadamente da PI ou Ordem de Serviço.');
   const table = tableWithHeaders([
-    'Limite', 'Demanda', 'Tipo', 'Identificador', 'Vinculado', 'Empenhado', 'Ações'
+    'Limite', 'Iniciativa', 'Tipo', 'Identificador', 'Vinculado', 'Empenhado', 'Ações'
   ]);
   const body = table.querySelector('tbody');
   if (!linkages.length) appendEmpty(body, 7, 'Nenhuma vinculação financeira registrada.');

@@ -346,6 +346,14 @@ service cloud.firestore {
           || request.resource.data.itemContrato == publicText(fields.get('itemContrato', '')))
         && (!('planoInterno' in request.resource.data)
           || request.resource.data.planoInterno == publicText(fields.get('planoInterno', '')))
+        && (!('codigoDemanda' in request.resource.data)
+          || request.resource.data.codigoDemanda == publicText(fields.get('codigoDemanda', '')))
+        && (!('notaEmpenho' in request.resource.data)
+          || request.resource.data.notaEmpenho == publicText(fields.get('notaEmpenho', '')))
+        && (!('ordemServico' in request.resource.data)
+          || request.resource.data.ordemServico == publicText(fields.get('ordemServico', '')))
+        && (!('justificativa' in request.resource.data)
+          || request.resource.data.justificativa == publicText(fields.get('justificativa', '')))
         && request.resource.data.valorEstimadoCentavos == (
           fields.get('valorEstimadoCentavos', null) is int
             ? fields.get('valorEstimadoCentavos', null)
@@ -375,6 +383,10 @@ service cloud.firestore {
           'contratacao',
           'itemContrato',
           'planoInterno',
+          'codigoDemanda',
+          'notaEmpenho',
+          'ordemServico',
+          'justificativa',
           'valorEstimadoCentavos',
           'valorEmpenhadoCentavos',
           'urgente',
@@ -393,6 +405,10 @@ service cloud.firestore {
         && request.resource.data.get('contratacao', '') is string
         && request.resource.data.get('itemContrato', '') is string
         && request.resource.data.get('planoInterno', '') is string
+        && request.resource.data.get('codigoDemanda', '') is string
+        && request.resource.data.get('notaEmpenho', '') is string
+        && request.resource.data.get('ordemServico', '') is string
+        && request.resource.data.get('justificativa', '') is string
         && (request.resource.data.valorEstimadoCentavos == null
           || request.resource.data.valorEstimadoCentavos is int)
         && (request.resource.data.get('valorEmpenhadoCentavos', null) == null

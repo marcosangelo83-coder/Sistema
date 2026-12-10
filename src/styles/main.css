@@ -1,19 +1,19 @@
 :root {
   font-family: Inter, "Segoe UI", Arial, sans-serif;
-  color: #172d40;
-  background: #edf2f7;
+  color: #1c3446;
+  background: #f2f6f9;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --color-primary: #17618d;
-  --color-primary-strong: #123e5b;
-  --color-primary-soft: #e8f2f8;
-  --color-border: #d7e1e9;
-  --color-muted: #607789;
+  --color-primary: #145e82;
+  --color-primary-strong: #12394f;
+  --color-primary-soft: #e7f2f5;
+  --color-border: #dce5eb;
+  --color-muted: #526b7b;
   --color-danger: #a52b2b;
   --surface: #fff;
-  --surface-subtle: #f7f9fb;
-  --radius: 0.8rem;
-  --shadow: 0 0.45rem 1.5rem rgb(28 56 77 / 8%);
+  --surface-subtle: #f5f8fa;
+  --radius: 1rem;
+  --shadow: 0 0.4rem 1.5rem rgb(25 55 74 / 6%);
 }
 
 * {
@@ -28,6 +28,7 @@ body {
   margin: 0;
   min-width: 0;
   min-height: 100vh;
+  background: radial-gradient(ellipse at 90% 0%, #e4f0f3 0%, transparent 36rem), #f2f6f9;
 }
 
 button,
@@ -53,6 +54,10 @@ textarea:focus-visible {
   outline: 3px solid rgb(23 97 141 / 35%);
 }
 
+summary:focus-visible {
+  outline: 3px solid rgb(23 97 141 / 45%);
+}
+
 .app-root {
   min-height: 100vh;
 }
@@ -68,7 +73,7 @@ textarea:focus-visible {
 .login-panel {
   padding: clamp(1.4rem, 4vw, 2.4rem);
   border: 1px solid var(--color-border);
-  border-radius: 1rem;
+  border-radius: 1.2rem;
   background: var(--surface);
   box-shadow: var(--shadow);
 }
@@ -89,7 +94,7 @@ textarea:focus-visible {
 .eyebrow {
   margin: 0 0 0.4rem;
   color: var(--color-primary);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -130,8 +135,8 @@ textarea:focus-visible {
   width: 100%;
   min-height: 2.8rem;
   padding: 0.65rem 0.8rem;
-  border: 1px solid #b9c9d4;
-  border-radius: 0.55rem;
+  border: 1px solid #c5d5de;
+  border-radius: 0.65rem;
   background: #fff;
   color: #172d40;
 }
@@ -153,11 +158,11 @@ textarea.field-input {
   min-height: 2.6rem;
   padding: 0.6rem 0.95rem;
   border: 1px solid transparent;
-  border-radius: 0.55rem;
+  border-radius: 0.65rem;
   cursor: pointer;
   font-weight: 750;
   text-decoration: none;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 
 .button:hover:not(:disabled) {
@@ -172,6 +177,7 @@ textarea.field-input {
 .button-primary {
   background: var(--color-primary);
   color: #fff;
+  box-shadow: 0 0.25rem 0.7rem rgb(20 94 130 / 18%);
 }
 
 .button-primary:hover:not(:disabled) {
@@ -181,7 +187,7 @@ textarea.field-input {
 .button-secondary {
   border-color: var(--color-border);
   background: #fff;
-  color: #274252;
+  color: #244459;
 }
 
 .button-secondary:hover:not(:disabled) {
@@ -215,10 +221,10 @@ textarea.field-input {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 0.9rem clamp(1rem, 3vw, 2rem);
-  background: var(--color-primary-strong);
+  padding: 0.95rem clamp(1rem, 3vw, 2.5rem);
+  background: linear-gradient(110deg, #102f44, #145d6f);
   color: #fff;
-  box-shadow: 0 0.2rem 0.8rem rgb(17 49 72 / 16%);
+  box-shadow: 0 0.25rem 1rem rgb(17 49 72 / 16%);
 }
 
 .brand,
@@ -230,6 +236,7 @@ textarea.field-input {
 
 .brand {
   font-weight: 750;
+  letter-spacing: -0.01em;
 }
 
 .brand-mark {
@@ -239,9 +246,9 @@ textarea.field-input {
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid rgb(255 255 255 / 35%);
-  border-radius: 0.7rem;
-  background: #fff;
-  color: var(--color-primary-strong);
+  border-radius: 0.85rem;
+  background: rgb(255 255 255 / 13%);
+  color: #fff;
   font-size: 0.7rem;
   font-weight: 900;
 }
@@ -273,7 +280,7 @@ textarea.field-input {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.35rem clamp(1rem, 3vw, 2rem);
+  padding: 0.45rem clamp(1rem, 3vw, 2.5rem);
   border-bottom: 1px solid var(--color-border);
   background: #fff;
 }
@@ -286,7 +293,7 @@ textarea.field-input {
 .nav-menu-trigger,
 .account-trigger {
   padding: 0.65rem 0.85rem;
-  border-radius: 0.55rem;
+  border-radius: 0.65rem;
   cursor: pointer;
   font-weight: 700;
   list-style: none;
@@ -332,7 +339,7 @@ textarea.field-input {
   padding: 0.35rem;
   overflow: auto;
   border: 1px solid var(--color-border);
-  border-radius: 0.65rem;
+  border-radius: 0.8rem;
   background: #fff;
   box-shadow: var(--shadow);
   z-index: 5;
@@ -378,13 +385,15 @@ textarea.field-input {
 
 .nav-button:hover,
 .nav-button.is-active {
-  background: #fff;
+  background: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 750;
 }
 
 .page-content {
   min-width: 0;
+  max-width: 110rem;
+  margin: 0 auto;
   padding: clamp(1rem, 2.5vw, 2.2rem);
 }
 
@@ -396,6 +405,7 @@ textarea.field-input {
   margin: 0.2rem 0 0.45rem;
   color: var(--color-primary-strong);
   font-size: clamp(1.6rem, 2.5vw, 2.15rem);
+  letter-spacing: -0.035em;
   line-height: 1.2;
 }
 
@@ -419,7 +429,7 @@ textarea.field-input {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .metrics-grid-priority {
+  .metrics-grid-secondary {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -428,7 +438,7 @@ textarea.field-input {
 .content-card,
 .warning-card,
 .preview-item {
-  padding: 1.2rem;
+  padding: 1.3rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   background: var(--surface);
@@ -436,9 +446,12 @@ textarea.field-input {
 }
 
 .metrics-grid-priority .metric-card {
-  border-color: #b9d1e0;
-  border-top: 3px solid var(--color-primary);
-  background: linear-gradient(180deg, #f7fbfe, #fff 60%);
+  border-color: #d3e4ea;
+  background: linear-gradient(145deg, #f2f9fa, #fff 72%);
+}
+
+.metrics-grid-secondary .metric-card {
+  border-top: 3px solid #d5e9ec;
 }
 
 .metric-label,
@@ -448,16 +461,17 @@ textarea.field-input {
 
 .metric-label {
   color: var(--color-muted);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   font-weight: 650;
 }
 
 .metric-value {
-  margin: 0.65rem 0;
+  margin: 0.7rem 0 0.25rem;
   color: var(--color-primary);
   font-size: clamp(1.1rem, 1.5vw, 1.45rem);
   font-weight: 850;
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
   white-space: nowrap;
   overflow-x: auto;
 }
@@ -552,6 +566,7 @@ textarea.field-input {
 .report-heading h2 {
   margin: 0;
   font-size: 1.05rem;
+  letter-spacing: -0.015em;
 }
 
 .dashboard-search {
@@ -561,12 +576,52 @@ textarea.field-input {
 
 .dashboard-filter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.8rem;
 }
 
 .dashboard-filter {
   min-width: 0;
+}
+
+.dashboard-filter[data-filter="objetoSistema"] {
+  grid-column: span 2;
+}
+
+@media (max-width: 519px) {
+  .dashboard-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dashboard-filter[data-filter="objetoSistema"] {
+    grid-column: auto;
+  }
+}
+
+@media (min-width: 700px) {
+  .dashboard-filter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1100px) {
+  .dashboard-filter-grid {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  .dashboard-filter {
+    grid-column: span 2;
+  }
+
+  .dashboard-filter[data-filter="objetoSistema"] {
+    grid-column: span 4;
+  }
+
+  .dashboard-filter-grid[data-view="public"] .dashboard-filter:nth-child(n+6),
+  .dashboard-filter-grid[data-view="restricted"] .dashboard-filter[data-filter="tipoDespesa"],
+  .dashboard-filter-grid[data-view="restricted"] .dashboard-filter[data-filter="categoriaEconomica"] {
+    grid-column: span 3;
+  }
 }
 
 .filter-label {
@@ -584,9 +639,9 @@ textarea.field-input {
 .filter-trigger {
   min-height: 2.8rem;
   padding: 0.7rem 0.8rem;
-  border: 1px solid #b9c9d4;
-  border-radius: 0.55rem;
-  background: #fff;
+  border: 1px solid #c5d5de;
+  border-radius: 0.65rem;
+  background: #fbfdfe;
   cursor: pointer;
   list-style: none;
 }
@@ -600,16 +655,21 @@ textarea.field-input {
   float: right;
 }
 
+.filter-trigger:hover,
+.filter-menu[open] .filter-trigger {
+  border-color: #8ab3c1;
+  background: #f3f9fa;
+}
+
 .filter-options {
   position: absolute;
   top: calc(100% + 0.25rem);
   left: 0;
   z-index: 2;
-  width: max(100%, 14rem);
-  max-width: 85vw;
+  width: 100%;
   padding: 0.65rem;
   border: 1px solid var(--color-border);
-  border-radius: 0.55rem;
+  border-radius: 0.75rem;
   background: #fff;
   box-shadow: var(--shadow);
 }
@@ -625,12 +685,22 @@ textarea.field-input {
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.35rem;
+  border-radius: 0.4rem;
   font-size: 0.85rem;
   cursor: pointer;
 }
 
+.filter-option:hover {
+  background: var(--color-primary-soft);
+}
+
 .filter-option input {
   accent-color: var(--color-primary);
+}
+
+.filter-option span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .report-card {
@@ -638,8 +708,29 @@ textarea.field-input {
   overflow: hidden;
 }
 
+.report-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1.2rem;
+  border-top: 1px solid var(--color-border);
+  background: #f9fbfc;
+}
+
+.pagination-status {
+  color: var(--color-muted);
+  font-size: 0.85rem;
+}
+
+.pagination-buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .report-heading {
-  padding: 1rem 1.2rem;
+  padding: 1.15rem 1.3rem;
 }
 
 .dashboard-filters .report-heading {
@@ -755,8 +846,8 @@ textarea.field-input {
 .data-table th,
 .data-table td {
   max-width: 25rem;
-  padding: 0.75rem;
-  border-bottom: 1px solid #e6ecef;
+  padding: 0.85rem 0.9rem;
+  border-bottom: 1px solid #e8eef2;
   text-align: left;
   vertical-align: top;
   overflow-wrap: anywhere;
@@ -765,8 +856,8 @@ textarea.field-input {
 .data-table th {
   position: sticky;
   top: 0;
-  background: #eaf1f6;
-  color: #294453;
+  background: #eff5f7;
+  color: #294a5d;
   font-size: 0.76rem;
   letter-spacing: 0.025em;
   white-space: nowrap;
@@ -774,7 +865,7 @@ textarea.field-input {
 }
 
 .data-table tbody tr:hover {
-  background: #f6f9fb;
+  background: #f3f9fa;
 }
 
 .record-id {
@@ -845,7 +936,7 @@ textarea.field-input {
   max-height: 92vh;
   padding: 1.4rem;
   border: 1px solid var(--color-border);
-  border-radius: 1rem;
+  border-radius: 1.1rem;
   box-shadow: 0 1rem 4rem rgb(0 0 0 / 25%);
 }
 
@@ -940,5 +1031,15 @@ textarea.field-input {
 
   .filter-input {
     flex: 1 1 10rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+
+  .button:hover:not(:disabled) {
+    transform: none;
   }
 }
