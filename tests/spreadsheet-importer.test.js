@@ -82,15 +82,15 @@ describe('mapRowsToRecords', () => {
     });
   });
 
-  it('uses the column position to disambiguate repeated source headers', () => {
+  it('imports the simplified user spreadsheet without inferring an area', () => {
     const dataset = getDataset('usuarios');
     const headers = dataset.fields
       .filter((field) => Number.isInteger(field.sourceIndex))
       .map((field) => field.sourceHeader);
-    const row = ['N1', 'U1', 'Nome', 'GESTOR', 'L2', 'pessoa@example.invalid'];
+    const row = ['Nome', 'GESTOR', 'L2', 'pessoa@example.invalid'];
     const result = mapRowsToRecords(dataset, headers, [{ rowNumber: 2, values: row }]);
 
-    expect(result.records[0].fields.nivelOrganizacional).toBe('N1');
+    expect(result.records[0].fields.areaLotacao).toBe('');
     expect(result.records[0].fields.nivelAcessoOrigem).toBe('L2');
     expect(result.records[0].fields.email).toBe('pessoa@example.invalid');
   });

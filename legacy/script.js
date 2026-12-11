@@ -6,6 +6,7 @@
 window.state = {
   rawData: [],
   filteredData: [],
+  search: '',
   // Filtros Principais
   filters: {
     Unidade: [],
@@ -53,6 +54,133 @@ const FIELD_MAP = {
   Justificativa: 'Justificativa'
 };
 
+const TABLES = {
+  unitCategory: { body: 'unitCategoryTableBody', label: 'Resumo por Unidade', columns: [['unidade', 'text'], ['count', 'number'], ['totalUnidade', 'number']], page: 1, size: 10, sort: null, render: () => renderUnitCategoryTable() },
+  synthetic: { body: 'syntheticTableBody', label: 'Tabela Sintética', columns: [['contratacao', 'text'], ['count', 'number'], ['total', 'number'], ['pct', 'number']], page: 1, size: 10, sort: null, render: () => renderSyntheticTable() },
+  contractItem: { body: 'contractItemTableBody', label: 'Resumo por Contrato e Item', columns: [['contract', 'text'], ['contractItem', 'text'], ['current', 'number'], ['capital', 'number']], page: 1, size: 10, sort: null, render: () => renderContractItemTable() },
+  analytical: { body: 'analyticalTableBody', label: 'Tabela Analítica', columns: [['Ano Orçamento', 'number'], ['Unidade', 'text'], ['Área', 'text'], ['Status / Orçamento', 'text'], ['Valor Estimado', 'money'], ['Cód. Demanda (Siged / clarity)', 'text'], ['Objeto/Sistema', 'text'], ['Categoria Econômica', 'text'], ['Contratação', 'text'], ['Item do Contrato', 'text'], ['Nº Empenho', 'text'], ['Ordem de Serviço', 'text'], ['Justificativa', 'text']], page: 1, size: 10, sort: null, render: () => renderAnalyticalTable() }
+};
+
+function sortedRows(rows, sort) {
+  if (!sort) return rows.slice();
+  const collator = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
+  return rows.slice().sort((a, b) => {
+    const left = a[sort.key], right = b[sort.key];
+    const leftEmpty = left === null || left === undefined || String(left).trim() === '';
+    const rightEmpty = right === null || right === undefined || String(right).trim() === '';
+    if (leftEmpty || rightEmpty) return leftEmpty === rightEmpty ? 0 : (leftEmpty ? 1 : -1);
+    const leftNumber = sort.type === 'money' ? parseCurrency(left) : Number(left);
+    const rightNumber = sort.type === 'money' ? parseCurrency(right) : Number(right);
+    const numeric = sort.type === 'number' || sort.type === 'money';
+    if (numeric && Number.isFinite(leftNumber) !== Number.isFinite(rightNumber)) {
+      return Number.isFinite(leftNumber) ? -1 : 1;
+    }
+    const result = numeric && Number.isFinite(leftNumber) && Number.isFinite(rightNumber)
+      ? leftNumber - rightNumber : collator.compare(String(left), String(right));
+    return sort.direction === 'asc' ? result : -result;
+  });
+}
+
+function pageRows(rows, table) {
+  const pages = Math.max(1, Math.ceil(rows.length / table.size));
+  table.page = Math.min(Math.max(1, table.page), pages);
+  const start = (table.page - 1) * table.size;
+  return { rows: rows.slice(start, start + table.size), start: rows.length ? start + 1 : 0, end: Math.min(start + table.size, rows.length), total: rows.length, pages };
+}
+
+function tablePage(key, rows) {
+  const table = TABLES[key];
+  const page = pageRows(sortedRows(rows, table.sort), table);
+  const controls = document.getElementById(`pagination-${key}`);
+  if (controls) {
+    controls.querySelector('[data-summary]').textContent = `${page.start}–${page.end} de ${page.total} | Página ${table.page} de ${page.pages}`;
+    controls.querySelector('[data-prev]').disabled = table.page === 1;
+    controls.querySelector('[data-next]').disabled = table.page === page.pages;
+  }
+  return page.rows;
+}
+
+function setupTableControls() {
+  Object.entries(TABLES).forEach(([key, table]) => {
+    const body = document.getElementById(table.body);
+    const element = body.closest('table');
+    const headers = element.querySelectorAll('thead th');
+    table.columns.forEach(([column, type], index) => {
+      const th = headers[index];
+      const label = th.querySelector(':scope > div > span');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'legacy-sort';
+      button.textContent = label ? label.textContent : th.textContent.trim();
+      const title = button.textContent;
+      button.setAttribute('aria-label', `Ordenar por ${button.textContent}`);
+      button.dataset.sortTitle = title;
+      if (label) label.replaceWith(button);
+      else th.replaceChildren(button);
+      const filterButton = th.querySelector('button[onclick^="toggleHeaderFilter"]');
+      if (filterButton) {
+        filterButton.setAttribute('aria-label', `Filtrar ${button.textContent}`);
+        filterButton.setAttribute('aria-expanded', 'false');
+        const filterMenu = th.querySelector('[id^="colFilter_"]');
+        if (filterMenu) filterButton.setAttribute('aria-controls', filterMenu.id);
+      }
+      button.addEventListener('click', () => {
+        const direction = table.sort && table.sort.key === column && table.sort.direction === 'asc' ? 'desc' : 'asc';
+        table.sort = { key: column, type, direction };
+        table.page = 1;
+        headers.forEach(header => {
+          header.removeAttribute('aria-sort');
+          const sortButton = header.querySelector('.legacy-sort');
+          if (sortButton) sortButton.textContent = sortButton.dataset.sortTitle;
+        });
+        th.setAttribute('aria-sort', direction === 'asc' ? 'ascending' : 'descending');
+        button.textContent = `${title} ${direction === 'asc' ? '▲' : '▼'}`;
+        table.render();
+      });
+    });
+    const controls = document.createElement('nav');
+    controls.id = `pagination-${key}`;
+    controls.className = 'legacy-pagination';
+    controls.setAttribute('aria-label', `Paginação: ${table.label}`);
+    controls.innerHTML = `<label>Linhas por página <select aria-label="Linhas por página: ${table.label}"><option>10</option><option>25</option><option>50</option><option>100</option></select></label>
+      <span data-summary aria-live="polite"></span><button type="button" data-prev>Anterior</button><button type="button" data-next>Próximo</button>`;
+    element.parentElement.after(controls);
+    controls.querySelector('select').addEventListener('change', event => {
+      table.size = Number(event.target.value);
+      table.page = 1;
+      table.render();
+    });
+    controls.querySelector('[data-prev]').addEventListener('click', () => { table.page--; table.render(); });
+    controls.querySelector('[data-next]').addEventListener('click', () => { table.page++; table.render(); });
+    tablePage(key, []);
+  });
+}
+
+function setupFilterControls() {
+  [['toggleFilters', 'mainFilters'], ['toggleSearch', 'globalSearchPanel']].forEach(([buttonId, panelId]) => {
+    const button = document.getElementById(buttonId);
+    const panel = document.getElementById(panelId);
+    button.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      button.setAttribute('aria-expanded', String(!panel.hidden));
+      if (panel.hidden && panelId === 'mainFilters') closeAllDropdowns();
+      if (!panel.hidden && panelId === 'globalSearchPanel') document.getElementById('globalSearch').focus();
+    });
+  });
+  document.getElementById('globalSearch').addEventListener('input', event => {
+    window.state.search = event.target.value;
+    applyFilters();
+  });
+  Object.keys(window.state.filters).forEach(key => {
+    const button = document.getElementById(`btnDropdown${key}`);
+    button.setAttribute('aria-controls', `menu${key}`);
+    button.setAttribute('aria-expanded', 'false');
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeAllDropdowns();
+  });
+}
+
 /* --- 🛠️ FUNÇÕES UTILITÁRIAS --- */
 function parseCurrency(val) {
   if (val === null || val === undefined || val === '') return 0;
@@ -72,7 +200,7 @@ async function loadExcelFromRepo() {
   const filterCounter = document.getElementById('filterCounter');
   if (filterCounter) {
     filterCounter.textContent = 'Carregando dados do Excel...';
-    filterCounter.className = 'text-xs font-medium text-amber-600 bg-amber-50 px-2.5 py-1 rounded-full';
+    filterCounter.className = 'text-xs font-medium text-blue-700 bg-blue-50 px-2.5 py-1 rounded-full';
   }
 
   try {
@@ -184,6 +312,8 @@ function toggleDropdown(key) {
   closeAllDropdowns();
   if (isHidden) {
     menu.classList.remove('hidden');
+    const button = document.getElementById(`btnDropdown${key}`);
+    if (button) button.setAttribute('aria-expanded', 'true');
   }
 }
 
@@ -196,12 +326,15 @@ function toggleHeaderFilter(key, event) {
   closeAllDropdowns();
   if (isHidden) {
     menu.classList.remove('hidden');
+    const button = event && event.currentTarget;
+    if (button) button.setAttribute('aria-expanded', 'true');
   }
 }
 
 function closeAllDropdowns() {
   document.querySelectorAll('.filter-dropdown-container [id^="menu"]').forEach(m => m.classList.add('hidden'));
   document.querySelectorAll('[id^="colFilter_"]').forEach(m => m.classList.add('hidden'));
+  document.querySelectorAll('[id^="btnDropdown"], button[onclick^="toggleHeaderFilter"]').forEach(button => button.setAttribute('aria-expanded', 'false'));
 }
 
 document.addEventListener('click', (e) => {
@@ -307,7 +440,11 @@ function deselectAllCol(key) {
 
 /* --- 🔍 FILTRAGEM DE DADOS --- */
 function applyFilters() {
+  const search = window.state.search.trim().toLocaleLowerCase('pt-BR');
   window.state.filteredData = window.state.rawData.filter(row => {
+    if (search && !TABLES.analytical.columns.some(([field]) =>
+      String(row[field] ?? '').toLocaleLowerCase('pt-BR').includes(search)
+    )) return false;
     const matchTop = Object.keys(window.state.filters).every(key => {
       const selected = window.state.filters[key];
       if (!selected || selected.length === 0) return true;
@@ -333,6 +470,7 @@ function applyFilters() {
     return matchCol;
   });
 
+  Object.values(TABLES).forEach(table => { table.page = 1; });
   updateFilterCounter();
   notifyStateChange();
 }
@@ -342,19 +480,16 @@ function updateFilterCounter() {
   if (!filterCounter) return;
 
   const activeTopCount = Object.values(window.state.filters).filter(a => a.length > 0).length;
-  const activeColCount = Object.values(window.state.colFilters).filter(a => a.length > 0).length;
-  const totalActive = activeTopCount + activeColCount;
-
-  if (totalActive === 0) {
-    filterCounter.textContent = `Mostrando todos os ${window.state.filteredData.length} registros`;
-    filterCounter.className = "text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full";
-  } else {
-    filterCounter.textContent = `${totalActive} filtro(s) ativo(s) | ${window.state.filteredData.length} registro(s)`;
-    filterCounter.className = "text-xs font-semibold text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full";
-  }
+  const activeCount = document.getElementById('activeFilterCount');
+  if (activeCount) activeCount.textContent = activeTopCount;
+  filterCounter.textContent = `${window.state.filteredData.length} registro(s) encontrado(s)`;
+  filterCounter.className = "text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full";
 }
 
 function resetFilters() {
+  window.state.search = '';
+  const search = document.getElementById('globalSearch');
+  if (search) search.value = '';
   Object.keys(window.state.filters).forEach(k => {
     window.state.filters[k] = [];
     const container = document.getElementById(`options${k}`);
@@ -391,6 +526,7 @@ function renderUnitCategoryTable() {
 
   const data = window.state.filteredData;
   if (!data || data.length === 0) {
+    tablePage('unitCategory', []);
     tbody.innerHTML = `<tr><td colspan="3" class="px-4 py-8 text-center text-gray-400">Nenhum dado disponível para os filtros selecionados.</td></tr>`;
     return;
   }
@@ -411,8 +547,8 @@ function renderUnitCategoryTable() {
     grandCount += 1;
   });
 
-  Object.keys(grouped).sort().forEach(unidade => {
-    const { count, totalUnidade } = grouped[unidade];
+  const rows = Object.keys(grouped).sort().map(unidade => ({ unidade, ...grouped[unidade] }));
+  tablePage('unitCategory', rows).forEach(({ unidade, count, totalUnidade }) => {
 
     const tr = document.createElement('tr');
     tr.className = "hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs";
@@ -469,6 +605,7 @@ function renderSyntheticTable() {
 
   const data = window.state.filteredData;
   if (data.length === 0) {
+    tablePage('synthetic', []);
     tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-8 text-center text-gray-400">Nenhum dado disponível para os filtros selecionados.</td></tr>`;
     return;
   }
@@ -487,9 +624,12 @@ function renderSyntheticTable() {
     grouped[contratacao].total += (item['Valor Estimado'] || 0);
   });
 
-  Object.keys(grouped).sort().forEach(contratacao => {
+  const rows = Object.keys(grouped).sort().map(contratacao => {
     const row = grouped[contratacao];
-    const pct = grandTotal > 0 ? (row.total / grandTotal) * 100 : 0;
+    return { contratacao, ...row, pct: grandTotal > 0 ? (row.total / grandTotal) * 100 : 0 };
+  });
+  tablePage('synthetic', rows).forEach(row => {
+    const { contratacao, pct } = row;
 
     const tr = document.createElement('tr');
     tr.className = "hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs";
@@ -524,6 +664,7 @@ function renderContractItemTable() {
 
   const data = window.state.filteredData;
   if (data.length === 0) {
+    tablePage('contractItem', []);
     tbody.innerHTML = `<tr><td colspan="4" class="px-4 py-8 text-center text-gray-400">Nenhum dado disponível para os filtros selecionados.</td></tr>`;
     return;
   }
@@ -556,8 +697,9 @@ function renderContractItemTable() {
     }
   });
 
-  [...grouped.values()]
-    .sort((a, b) => a.contract.localeCompare(b.contract) || a.contractItem.localeCompare(b.contractItem))
+  const rows = [...grouped.values()]
+    .sort((a, b) => a.contract.localeCompare(b.contract) || a.contractItem.localeCompare(b.contractItem));
+  tablePage('contractItem', rows)
     .forEach(row => {
       const tr = document.createElement('tr');
       tr.className = 'hover:bg-gray-50 border-b border-gray-100 transition-colors text-xs';
@@ -594,16 +736,17 @@ function renderAnalyticalTable() {
 
   const data = window.state.filteredData;
   if (data.length === 0) {
+    tablePage('analytical', []);
     tbody.innerHTML = `<tr><td colspan="13" class="px-4 py-8 text-center text-gray-400">Nenhum registro encontrado para os filtros aplicados.</td></tr>`;
     return;
   }
 
-  data.forEach(row => {
+  tablePage('analytical', data).forEach(row => {
     const tr = document.createElement('tr');
     tr.className = "hover:bg-blue-50/50 transition-colors border-b border-gray-100 text-xs";
 
-    const statusBadgeClass = row['Status / Orçamento'] === 'A empenhar' ? 'bg-emerald-100 text-emerald-800' :
-                             row['Status / Orçamento'] === 'Em elaboração' ? 'bg-amber-100 text-amber-800' :
+    const statusBadgeClass = row['Status / Orçamento'] === 'A empenhar' ? 'bg-blue-100 text-blue-800' :
+                             row['Status / Orçamento'] === 'Em elaboração' ? 'bg-slate-200 text-slate-800' :
                              'bg-gray-100 text-gray-600';
 
     tr.innerHTML = `
@@ -646,7 +789,7 @@ function exportToExcel() {
     return;
   }
 
-  const exportData = window.state.filteredData.map(row => {
+  const exportData = sortedRows(window.state.filteredData, TABLES.analytical.sort).map(row => {
     const cleanRow = { ...row };
     delete cleanRow.__id;
     return cleanRow;
@@ -676,5 +819,7 @@ window.exportToExcel = exportToExcel;
 
 /* --- 🚀 INICIALIZAÇÃO --- */
 document.addEventListener('DOMContentLoaded', () => {
+  setupFilterControls();
+  setupTableControls();
   loadExcelFromRepo();
 });

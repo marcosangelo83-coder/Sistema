@@ -10,6 +10,21 @@ service cloud.firestore {
       return /databases/$(database)/documents/perfisAcesso/$(request.auth.uid);
     }
 
+    function organizationRevisionPath() {
+      return /databases/$(database)/documents/configuracao/estruturaOrganizacional;
+    }
+
+    function nextOrganizationRevision() {
+      return exists(organizationRevisionPath())
+        ? get(organizationRevisionPath()).data.revisao + 1
+        : 1;
+    }
+
+    function organizationRevisionAdvanced() {
+      return existsAfter(organizationRevisionPath())
+        && getAfter(organizationRevisionPath()).data.revisao == nextOrganizationRevision();
+    }
+
     function hasActiveProfile() {
       return signedIn()
         && exists(profilePath())
@@ -25,7 +40,7 @@ service cloud.firestore {
       return isAdministrator()
         || (
           hasActiveProfile()
-          && get(profilePath()).data.perfil in ['GESTOR', 'COORDENADOR']
+          && get(profilePath()).data.perfil in ['USUARIO', 'GESTOR', 'COORDENADOR']
           && get(profilePath()).data.get('unidadesPermitidas', []) is list
           && data.campos is map
           && data.campos.unidade is string
@@ -34,8 +49,7 @@ service cloud.firestore {
     }
 
     function isBudgetManager() {
-      return isAdministrator()
-        || (hasActiveProfile() && get(profilePath()).data.perfil == 'GESTOR');
+      return isAdministrator();
     }
 
     function validFinancialEnvelope() {
@@ -312,7 +326,7 @@ service cloud.firestore {
 
     function publicProjectionInScope(data) {
       return hasActiveProfile()
-        && get(profilePath()).data.perfil in ['GESTOR', 'COORDENADOR']
+        && get(profilePath()).data.perfil in ['USUARIO', 'GESTOR', 'COORDENADOR']
         && get(profilePath()).data.get('unidadesPermitidas', []) is list
         && data.unidade is string
         && get(profilePath()).data.get('unidadesPermitidas', []).hasAny([data.unidade]);
@@ -500,15 +514,28 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    match /configuracao/estruturaOrganizacional {
+      allow read: if isAdministrator();
+      allow create, update: if isAdministrator()
+        && request.resource.data.keys().hasOnly(['revisao', 'updatedBy', 'updatedAt'])
+        && request.resource.data.revisao is int
+        && request.resource.data.revisao == nextOrganizationRevision()
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /perfisAcesso/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdministrator());
       allow create: if isAdministrator()
         && request.auth.uid != uid
+        && organizationRevisionAdvanced()
         && request.resource.data.keys().hasOnly([
           'nome',
           'email',
           'perfil',
           'unidadeId',
+          'usuarioId',
           'unidadesPermitidas',
           'ativo',
           'precisaTrocarSenha',
@@ -519,17 +546,20 @@ service cloud.firestore {
         && request.resource.data.get('unidadesPermitidas', []) is list
         && request.resource.data.perfil in [
           'ADMINISTRADOR',
+          'USUARIO',
           'GESTOR',
           'COORDENADOR'
         ];
       allow update: if (
           isAdministrator()
           && request.auth.uid != uid
+          && organizationRevisionAdvanced()
           && request.resource.data.keys().hasOnly([
             'nome',
             'email',
             'perfil',
             'unidadeId',
+            'usuarioId',
             'unidadesPermitidas',
             'ativo',
             'precisaTrocarSenha',
@@ -540,6 +570,7 @@ service cloud.firestore {
           && request.resource.data.get('unidadesPermitidas', []) is list
           && request.resource.data.perfil in [
             'ADMINISTRADOR',
+            'USUARIO',
             'GESTOR',
             'COORDENADOR'
           ]
@@ -827,9 +858,6 @@ service cloud.firestore {
         && hasActiveProfile()
         && validRecord()
         && request.resource.data.createdBy == request.auth.uid;
-      allow read: if collection == 'orcamentos'
-        && hasActiveProfile()
-        && get(profilePath()).data.perfil == 'GESTOR';
       allow read: if collection in [
           'demandas',
           'orcamentos',
@@ -855,6 +883,7 @@ service cloud.firestore {
           'itensContrato'
         ]
         && isAdministrator()
+        && (collection != 'unidades' || organizationRevisionAdvanced())
         && validRecord()
         && request.resource.data.createdBy == request.auth.uid;
 
@@ -874,6 +903,7 @@ service cloud.firestore {
           'itensContrato'
         ]
         && isAdministrator()
+        && (collection != 'unidades' || organizationRevisionAdvanced())
         && validRecord()
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt;

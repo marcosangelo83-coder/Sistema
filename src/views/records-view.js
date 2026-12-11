@@ -1,4 +1,5 @@
-import { actionButton, element, updateNotice } from '../components/dom.js';
+import { actionButton, element, loadingState, updateNotice } from '../components/dom.js';
+import { createCompactSearch, createFilterPanel, createTableController } from '../components/table-controls.js';
 import { formatFieldValue } from '../config/datasets.js';
 import { BUDGET_LINK_IDENTIFIERS } from '../services/budget-link.js';
 import { NEW_OPTION, NOT_APPLICABLE } from '../services/contract-catalog.js';
@@ -23,7 +24,20 @@ export function budgetLabel(record) {
   return [fields.tipo, fields.documento, fields.acao].filter(Boolean).join(' – ') || record.id;
 }
 
-function renderTable(dataset, records, canEditRecord) {
+const tableStates = new WeakMap();
+
+function fieldDisplay(field, record) {
+  const value = field.type === 'select'
+    ? field.options.find(([option]) => option === record.campos?.[field.key])?.[1]
+    : field.type === 'budget'
+      ? budgetLabels.get(record.campos?.[field.key])
+      : field.type === 'contractRef'
+        ? contractLabels.get(record.campos?.[field.key])
+        : undefined;
+  return value || formatFieldValue(field, record.campos?.[field.key]);
+}
+
+function renderTable(dataset, records, canEditRecord, state) {
   const canEditAny = records.some(canEditRecord);
   const hasIdColumn = dataset.id === 'demandas';
   const wrapper = element('div', 'table-scroll');
@@ -37,46 +51,49 @@ function renderTable(dataset, records, canEditRecord) {
   head.append(headingRow);
 
   const body = element('tbody');
-  if (records.length === 0) {
-    const row = element('tr');
-    const cell = element('td', 'empty-state', 'Nenhum registro encontrado.');
-    cell.colSpan = dataset.fields.length + (hasIdColumn ? 1 : 0) + (canEditAny ? 2 : 1);
-    row.append(cell);
-    body.append(row);
-  }
-
-  for (const record of records) {
-    const row = element('tr');
-    if (hasIdColumn) row.append(element('td', 'record-id', record.id));
-    for (const field of dataset.fields) {
-      const value = field.type === 'select'
-        ? field.options.find(([option]) => option === record.campos?.[field.key])?.[1]
-        : field.type === 'budget'
-          ? budgetLabels.get(record.campos?.[field.key])
-          : field.type === 'contractRef'
-            ? contractLabels.get(record.campos?.[field.key])
-            : undefined;
-      row.append(element('td', '', value || formatFieldValue(field, record.campos?.[field.key])));
-    }
-    row.append(element('td', '', record.ativo === false ? 'Inativo' : 'Ativo'));
-    if (canEditRecord(record)) {
-      const actions = element('td', 'row-actions');
-      actions.append(actionButton('Editar', 'edit-record', 'button button-small', dataset.id, record.id));
-      actions.append(actionButton(
-        record.ativo === false ? 'Restaurar' : 'Desativar',
-        'toggle-record',
-        'button button-small button-secondary',
-        dataset.id,
-        record.id
-      ));
-      row.append(actions);
-    }
-    body.append(row);
-  }
-
   table.append(head, body);
+  const sorters = [
+    ...(hasIdColumn ? [(record) => record.id] : []),
+    ...dataset.fields.map((field) => (record) =>
+      field.type === 'money' || field.type === 'number'
+        ? record.campos?.[field.key] ?? null
+        : fieldDisplay(field, record)),
+    (record) => record.ativo === false ? 'Inativo' : 'Ativo',
+    ...(canEditAny ? [null] : [])
+  ];
+  const pagination = createTableController({
+    table, title: dataset.label, state, sorters,
+    emptyMessage: 'Nenhum registro encontrado.',
+    renderRow: (record) => {
+      const row = element('tr');
+      if (hasIdColumn) row.append(element('td', 'record-id', record.id));
+      for (const field of dataset.fields) {
+        const cell = element('td', field.type === 'money' ? 'numeric-cell' : '', fieldDisplay(field, record));
+        row.append(cell);
+      }
+      row.append(element('td', '', record.ativo === false ? 'Inativo' : 'Ativo'));
+      if (canEditAny) {
+        const actions = element('td', 'row-actions');
+        if (canEditRecord(record)) {
+          actions.append(actionButton('Editar', 'edit-record', 'button button-small', dataset.id, record.id));
+          actions.append(actionButton(
+            record.ativo === false ? 'Restaurar' : 'Desativar',
+            'toggle-record',
+            'button button-small button-secondary',
+            dataset.id,
+            record.id
+          ));
+        }
+        row.append(actions);
+      }
+      return row;
+    }
+  });
+  pagination.setItems(records);
   wrapper.append(table);
-  return wrapper;
+  const container = element('div', 'table-container');
+  container.append(wrapper, pagination.controls);
+  return container;
 }
 
 export function renderFilteredRecords(host, dataset, records, query, includeInactive, canEditRecord) {
@@ -88,7 +105,10 @@ export function renderFilteredRecords(host, dataset, records, query, includeInac
       String(record.campos?.[field.key] ?? '').toLocaleLowerCase('pt-BR').includes(needle)
     );
   });
-  host.replaceChildren(renderTable(dataset, filtered, canEditRecord));
+  const state = tableStates.get(host) ?? {};
+  state.page = 0;
+  tableStates.set(host, state);
+  host.replaceChildren(renderTable(dataset, filtered, canEditRecord, state));
 }
 
 /** Carrega e renderiza os cadastros sem inserir valores de origem como HTML. */
@@ -117,12 +137,10 @@ export async function renderDatasetPage(
   );
 
   const toolbar = element('div', 'toolbar');
-  const search = element('input', 'field-input search-input');
-  search.type = 'search';
-  search.placeholder = 'Buscar nos registros...';
-  search.setAttribute('aria-label', 'Buscar nos registros');
+  const searchControl = createCompactSearch('Buscar nos registros', 'Buscar nos registros...');
+  const search = searchControl.input;
   search.dataset.action = 'search-records';
-  toolbar.append(search);
+  toolbar.append(searchControl.wrapper);
   if (permissions.canCreate) {
     const label = dataset.id === 'demandas' ? 'Nova iniciativa' : 'Novo cadastro';
     toolbar.append(actionButton(label, 'new-record', 'button button-primary', dataset.id));
@@ -132,21 +150,20 @@ export async function renderDatasetPage(
   inactiveToggle.type = 'checkbox';
   inactiveToggle.dataset.action = 'show-inactive';
   inactiveLabel.prepend(inactiveToggle);
-  toolbar.append(inactiveLabel);
+  const panel = createFilterPanel();
+  panel.content.append(inactiveLabel);
+  inactiveToggle.addEventListener('change', () => panel.setCount(inactiveToggle.checked ? 1 : 0));
+  toolbar.append(panel.wrapper);
   content.append(heading, toolbar);
 
-  const loading = element('p', 'muted', 'Carregando registros...');
+  const loading = loadingState('Carregando registros...');
   content.append(loading);
   try {
     const records = await repository.list(dataset);
     if (!content.isConnected || !isCurrentPage()) return [];
-    loading.remove();
     const tableHost = element('div', 'table-host');
-    tableHost.append(renderTable(
-      dataset,
-      records.filter((record) => record.ativo !== false),
-      permissions.canEditRecord
-    ));
+    renderFilteredRecords(tableHost, dataset, records, '', false, permissions.canEditRecord);
+    loading.remove();
     content.append(tableHost);
     return records;
   } catch (error) {
@@ -270,6 +287,41 @@ function setupContractFields(form, record, catalog) {
   sync();
 }
 
+function setupUserOrganization(form, records, current) {
+  const active = records.filter((record) => record.ativo !== false && record.campos?.sigla);
+  const orgao = form.elements.namedItem('orgaoOrigem');
+  const unidade = form.elements.namedItem('unidadeOrcamentaria');
+  const area = form.elements.namedItem('areaLotacao');
+  const level = element('span', 'muted');
+  level.setAttribute('aria-live', 'polite');
+  area.closest('label').append(level);
+  const updateLevel = () => {
+    const match = active.find((record) => record.campos.orgaoOrigem === orgao.value
+      && record.campos.unidadeOrcamentaria === unidade.value && record.campos.sigla === area.value);
+    level.textContent = match ? `Nível da área: ${match.campos.nivel}` : '';
+  };
+  const unique = (values) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const fill = (control, options, value) => {
+    control.replaceChildren(new Option('Selecione...', ''));
+    for (const option of options) control.append(new Option(option, option));
+    if (value && !options.includes(value)) control.append(new Option(`${value} (não disponível)`, value));
+    control.value = value || '';
+    control.required = true;
+  };
+  const update = (selectedOrg, selectedUnit, selectedArea) => {
+    fill(orgao, unique(active.map((record) => record.campos.orgaoOrigem)), selectedOrg);
+    const byOrg = active.filter((record) => record.campos.orgaoOrigem === orgao.value);
+    fill(unidade, unique(byOrg.map((record) => record.campos.unidadeOrcamentaria)), selectedUnit);
+    const byUnit = byOrg.filter((record) => record.campos.unidadeOrcamentaria === unidade.value);
+    fill(area, unique(byUnit.map((record) => record.campos.sigla)), selectedArea);
+    updateLevel();
+  };
+  orgao.addEventListener('change', () => update(orgao.value, '', ''));
+  unidade.addEventListener('change', () => update(orgao.value, unidade.value, ''));
+  area.addEventListener('change', updateLevel);
+  update(current?.orgaoOrigem, current?.unidadeOrcamentaria, current?.areaLotacao);
+}
+
 export function openRecordDialog(
   root,
   dataset,
@@ -296,6 +348,12 @@ export function openRecordDialog(
       lookups
     );
     fields.append(control);
+    if (dataset.id === 'usuarios' && ['orgaoOrigem', 'unidadeOrcamentaria', 'areaLotacao'].includes(field.key)) {
+      const input = control.querySelector('input');
+      const select = element('select', 'field-input');
+      select.name = input.name;
+      input.replaceWith(select);
+    }
     if (field.lookup && lookups[field.key]) {
       const typed = element('label', 'field-label', `${field.label} (novo valor)`);
       const typedInput = element('input', 'field-input');
@@ -316,6 +374,7 @@ export function openRecordDialog(
   );
   footer.lastElementChild.type = 'submit';
   form.append(header, fields, error, footer);
+  if (dataset.id === 'usuarios') setupUserOrganization(form, lookups.unitRecords ?? [], record?.campos);
   if (dataset.id === 'demandas' && contractCatalog) setupContractFields(form, record, contractCatalog);
   for (const key of readOnlyKeys) {
     const control = form.elements.namedItem(key);

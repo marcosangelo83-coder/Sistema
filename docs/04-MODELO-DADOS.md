@@ -14,12 +14,13 @@ Descrever as coleções iniciais do Firestore e o mapeamento posicional das plan
 | `reservasOrcamentarias` | Movimentações financeiras | Conforme operações |
 | `vinculacoesFinanceiras` | Conversões de reservas | Conforme operações |
 | `movimentacoesOrcamentarias` | Histórico append-only do módulo financeiro | Conforme operações |
-| `unidades` | `Cadastro de Unidades.xlsx`, aba `Estrutura` | 51 |
-| `usuarios` | `Cadastro de usuários.xlsx`, aba `Planilha1` | 51 |
+| `unidades` | `Cadastro de Unidades.xlsx`, aba `Estrutura` | Conforme a planilha |
+| `usuarios` | `Cadastro de usuários.xlsx`, aba `Planilha1` | Conforme a planilha |
 | `contratos` | Cadastro manual no sistema | Conforme cadastro |
 | `itensContrato` | Cadastro manual no sistema | Conforme cadastro |
 | `perfisAcesso` | Provisionamento administrativo no Firebase | Sem registros importados da planilha |
 | `auditoria` | Eventos de CRUD e importação do sistema | Criada durante as operações |
+| `configuracao/estruturaOrganizacional` | Revisão transacional de áreas e vínculos | Um documento |
 | `demandasPublicas` | Projeção segura de `demandas` | Sincronizada pelo sistema |
 
 O número de registros não vazios foi contado sem imprimir valores de célula. Linhas inteiramente vazias são ignoradas na importação; linhas parciais são mantidas para correção na interface.
@@ -62,11 +63,11 @@ Mapeia os nove cabeçalhos por posição, incluindo `Cpod. Ação` exatamente co
 
 ### 1.4.3 Unidades
 
-Mapeia os oito cabeçalhos por posição, mantendo `Óugão` como rótulo de origem até confirmação da grafia e sem inferir automaticamente relações pai/filho.
+Mapeia Órgão, Unidade Orçamentária, Nível, Área - sigla e Descrição. Nível 1 identifica uma área de primeiro nível; níveis 2 e 3 identificam áreas subordinadas. A sigla original é preservada e a unidade superior é derivada pelo prefixo completo e pelo nível. Duplicatas e relações inconsistentes impedem a atualização.
 
 ### 1.4.4 Usuários
 
-Mapeia os seis campos por posição. Os dois cabeçalhos `Nível` são separados como `nivelOrganizacional` e `nivelAcessoOrigem`. Os dados importados não são credenciais nem perfis Firebase. A planilha atual possui 51 linhas não vazias, mas apenas uma linha com nome, perfil e e-mail preenchidos; os demais registros parciais são mantidos e sinalizados para revisão.
+Mapeia Usuário, Perfil, Nível e Email. Os campos de perfil e nível da planilha são dados de origem, não credenciais nem autorizações. O administrador seleciona órgão, unidade orçamentária e área no cadastro e vincula explicitamente esse usuário a uma conta. A área determina o escopo do perfil vinculado.
 
 ### 1.4.5 Contratos e itens
 
@@ -90,9 +91,10 @@ O saldo disponível é calculado como `orçamento atualizado - reservado - vincu
 ## 1.5 Identidade e alterações
 
 1. Linhas importadas usam ID derivado do cadastro e número da linha original.
-2. Reimportar ignora IDs já existentes e não substitui edições feitas no sistema.
+2. Na importação de unidades, registros são conciliados pela sigla; campos organizacionais são atualizados após prévia e confirmação. Áreas ausentes não são excluídas. As demais planilhas continuam ignorando IDs existentes.
 3. Cadastros manuais usam IDs aleatórios gerados pelo cliente.
 4. Exclusão é lógica (`ativo: false`); não há exclusão física pela interface.
-5. `perfisAcesso/{uid}` é separado do cadastro importado `usuarios`.
+5. `perfisAcesso/{uid}` é separado de `usuarios`, com vínculo explícito por `usuarioId` e `campos.perfilUid`. Perfis antigos sem vínculo preservam o escopo até revisão.
 6. As operações de criação, atualização, desativação, restauração e importação geram eventos append-only em `auditoria`.
 7. O ID do documento da demanda é exibido como coluna ID e usado como identificador estável no CSV.
+8. A revisão organizacional é incrementada nas transações de hierarquia e vínculos. Uma prévia desatualizada é recusada; publique as regras atualizadas antes da aplicação.

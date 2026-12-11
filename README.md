@@ -26,7 +26,7 @@ Consulte [visão geral](docs/01-VISAO-GERAL.md), [arquitetura](docs/03-ARQUITETU
 7. No Firestore, crie `perfisAcesso/{uid}` para a conta administrativa com `nome`, `email`, `perfil: "ADMINISTRADOR"`, `ativo: true` e `unidadeId: null`.
 8. Não existe criação pública de contas, criação de senhas a partir da planilha nem bootstrap automático de administrador.
 
-Para perfis `GESTOR` e `COORDENADOR`, provisionados pela administração, use `unidadesPermitidas: ["nome exato da unidade", "..."]`. A lista deve conter a unidade do usuário e todas as unidades subordinadas autorizadas (diretoria, coordenações e níveis abaixo), usando os mesmos nomes do campo `campos.unidade` das iniciativas. A lista é verificada nas regras do Firestore; ausente ou vazia, o usuário mantém consulta às iniciativas, mas não pode criar/alterar.
+Cadastre o usuário com órgão, unidade orçamentária e área e vincule-o a um perfil `USUARIO` na administração de perfis. A lista `unidadesPermitidas` é calculada a partir da área e suas subordinadas, usando as siglas das iniciativas. Perfis antigos preservam seu escopo até a revisão; lista vazia permite apenas consulta.
 
 Um JSON de Service Account é uma credencial administrativa de servidor e não substitui a configuração da aplicação web. Nunca o copie para `.env.local`, `src/`, `public/` ou `dist/`; a interface usa os campos `VITE_FIREBASE_*` da configuração de aplicativo Web no Firebase Console. Arquivos de Service Account são ignorados pelo Git.
 
@@ -38,6 +38,7 @@ Para usar os emuladores, configure `VITE_USE_FIREBASE_EMULATOR=true` e os endere
 npm.cmd install
 npm.cmd run dev
 npm.cmd test
+node --test legacy\legacy.test.cjs
 npm.cmd run build
 ```
 
@@ -49,7 +50,7 @@ npm.cmd run build
 4. Importe os novos registros para as coleções `demandas`, `orcamentos`, `unidades` e `usuarios`.
 5. Edite e desative/restaure os cadastros pelas telas correspondentes. Contratos e itens de contrato são cadastros manuais.
 
-A importação usa nome da planilha, aba e número da linha como identificador de origem. Ela ignora linhas completamente vazias, preserva cabeçalhos repetidos por posição e não sobrescreve registros existentes em reimportações. Valores monetários são persistidos em centavos inteiros. Fórmulas sem resultados calculados são guardadas como metadados de origem, nunca executadas. Dados do cadastro de usuários são somente registros de perfil e não criam contas de autenticação.
+A planilha de unidades pode ser enviada separadamente: a prévia concilia áreas pela sigla, apresenta alterações e perfis afetados e exige confirmação. Áreas ausentes não são excluídas. As demais planilhas ignoram linhas vazias e preservam registros existentes na reimportação. Valores monetários são persistidos em centavos; fórmulas sem resultado são mantidas como metadados. Importar usuários não cria contas de autenticação.
 
 ## Consulta pública
 
@@ -57,7 +58,7 @@ A página inicial é pública e apresenta a visão geral e a consulta de iniciat
 
 A **Visão geral** combina busca, seleção múltipla e filtros por coluna com indicadores, resumos e exportação Excel dos registros visíveis. A tabela analítica inclui as colunas da planilha de iniciativas, exceto valor empenhado. O cartão **Total** soma os cartões de despesas de capital e correntes, sem outras categorias. Os indicadores e resumos mantêm os cálculos existentes: o valor aprovado usa o valor estimado das iniciativas nessa situação, e os valores por situação empenhada usam o campo de valor empenhado. Valores ausentes ou aguardando sincronização são sinalizados nas tabelas.
 
-As tabelas exibem até dez linhas por página. Os totais e a exportação Excel consideram todos os registros filtrados; ao alterar filtros, as tabelas retornam à primeira página.
+Os painéis de filtros começam recolhidos; o número no botão conta apenas os campos ativos do painel, sem incluir busca ou filtros de coluna. As tabelas começam com dez linhas por página e permitem selecionar 10, 25, 50 ou 100 e ordenar pelas colunas disponíveis. Ao alterar a busca ou os filtros, retornam à primeira página. Totais e exportações consideram todos os registros filtrados; o Excel da visão geral e o CSV público seguem a ordenação da tabela analítica correspondente.
 
 Os filtros incluem objeto/sistema, plano interno e tipo de iniciativa. O cadastro exige selecionar **Despesa continuada** ou **Projeto**; registros antigos ou importados sem essa informação permanecem não classificados até serem editados. Os cartões **Iniciativas em análise** e **Iniciativas aprovadas** somam o valor estimado das iniciativas em cada situação; **Iniciativas concluídas** corresponde ao valor empenhado na situação **Entregue**. O resumo por objeto/sistema utiliza os mesmos filtros e cálculos dos demais relatórios.
 
@@ -75,13 +76,15 @@ Para validar os cartões públicos antes dessa sincronização, inicie o servido
 
 ## Orçamento, reservas e vinculações
 
-Os menus superiores agrupam as funções em **Iniciativas** e **Orçamento**. O módulo **Orçamento** usa coleções separadas para limites, reservas, vinculações financeiras e movimentações; o cadastro de `orcamentos` importado da planilha permanece preservado como origem legada. O disponível é calculado em centavos como limite atualizado menos reservas em aberto e valores vinculados; empenhos são uma parcela do vinculado. `ADMINISTRADOR` cadastra/ajusta limites e `ADMINISTRADOR`/`GESTOR` executam reservas, conversões e registros de empenho. A unidade da iniciativa deve estar na hierarquia atendida pelo limite.
+Os menus superiores agrupam as funções em **Iniciativas** e **Orçamento**. O módulo **Orçamento** usa coleções separadas para limites, reservas, vinculações financeiras e movimentações; o cadastro de `orcamentos` importado da planilha permanece preservado como origem legada. O disponível é calculado em centavos como limite atualizado menos reservas em aberto e valores vinculados; empenhos são uma parcela do vinculado. Somente `ADMINISTRADOR` executa operações orçamentárias. A unidade da iniciativa deve estar na hierarquia atendida pelo limite; revise limites existentes após alterações na hierarquia.
+
+Na visão orçamentária, exercício e unidade responsável restringem os registros por seu limite associado. A busca filtra as linhas de cada tabela; indicadores e relatório consolidado consideram também os limites ativos associados aos resultados, sem duplicação. Registros sem limite associado continuam visíveis quando não há filtro por exercício ou unidade.
 
 Valide `firestore.rules` com o Emulator Suite e confirme a matriz de permissões antes de habilitar o módulo em qualquer projeto Firebase.
 
 ## Acesso e segurança
 
-`ADMINISTRADOR` pode gerenciar todos os cadastros. Perfis ativos com `unidadesPermitidas` podem consultar todas as iniciativas, mas criar, alterar e desativar somente iniciativas cuja unidade esteja exatamente na lista provisionada. As regras do Firestore repetem a validação, portanto a restrição não depende apenas da interface. Cadastros de apoio e orçamento legado permanecem restritos ao administrador, com leitura do orçamento legado para `GESTOR`; o novo ledger financeiro também é acessível a `GESTOR`, conforme descrito acima.
+`ADMINISTRADOR` pode gerenciar todos os cadastros. Perfis ativos com `unidadesPermitidas` podem consultar todas as iniciativas, mas criar, alterar e desativar somente iniciativas cuja unidade esteja exatamente na lista provisionada. As regras do Firestore repetem a validação. O orçamento legado e o ledger financeiro são restritos ao administrador.
 
 O painel legado e sua planilha ficam fora do build de Hosting para não publicar os dados-fonte. Eles podem ser abertos no servidor de desenvolvimento pelo link **Abrir painel legado**.
 

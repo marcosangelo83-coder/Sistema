@@ -7,6 +7,7 @@ import {
 import {
   EmailAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   getAuth,
   onAuthStateChanged,
   reauthenticateWithCredential,
@@ -53,10 +54,29 @@ export async function completeFirstPasswordChange(auth, db, currentPassword, new
 }
 
 /** Cria a conta no Authentication sem trocar a sessão do administrador (app secundário). */
-export async function createAuthAccount(config, email, password) {
+export async function createAuthAccount(config, email, password, saveProfile, profileExists) {
   const secondary = initializeApp(config, `criacao-usuario-${Date.now()}`);
   try {
     const credential = await createUserWithEmailAndPassword(getAuth(secondary), email, password);
+    try {
+      await saveProfile(credential.user.uid);
+    } catch (error) {
+      let exists;
+      try {
+        exists = await profileExists(credential.user.uid);
+      } catch (verificationError) {
+        throw new Error(`Não foi possível confirmar o perfil da conta ${credential.user.uid}; revise-a antes de tentar novamente: ${verificationError.message}`);
+      }
+      if (exists) {
+        throw new Error(`A conta ${credential.user.uid} foi criada, mas a confirmação do perfil falhou. Revise o cadastro: ${error.message}`);
+      }
+      try {
+        await deleteUser(credential.user);
+      } catch (cleanupError) {
+        throw new Error(`O perfil não foi salvo (${error.message}) e a conta ${credential.user.uid} não pôde ser removida: ${cleanupError.message}`);
+      }
+      throw error;
+    }
     return credential.user.uid;
   } finally {
     await deleteApp(secondary);

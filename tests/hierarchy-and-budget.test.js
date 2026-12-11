@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { validateBudgetLink } from '../src/services/budget-link.js';
 import { buildAccessProfile } from '../src/services/access-profiles.js';
-import { unitScope } from '../src/services/unit-hierarchy.js';
+import { deriveUnitHierarchy, unitScope } from '../src/services/unit-hierarchy.js';
+import { filterBudgetRecords } from '../src/views/budget-view.js';
 
 const unit = (unidade, unidadePai = '', ativo = true) => ({ ativo, campos: { unidade, unidadePai } });
 
@@ -36,6 +37,67 @@ describe('unit hierarchy', () => {
     expect(unitScope('Inexistente', units)).toEqual(['Inexistente']);
     expect(unitScope('', units)).toEqual([]);
   });
+
+  const normalizedUnit = (sigla, nivel, overrides = {}) => ({
+    ativo: true,
+    campos: {
+      orgaoOrigem: 'Órgão A',
+      unidadeOrcamentaria: 'UO 1',
+      nivel,
+      sigla,
+      unidade: `Descrição ${sigla}`,
+      unidadePai: 'valor legado',
+      ...overrides
+    }
+  });
+
+  it('derives immediate parents by exact sigla prefix within the same organization and budget unit', () => {
+    const records = [
+      normalizedUnit('A', 1),
+      normalizedUnit('A-B', 2),
+      normalizedUnit('A-B-C', 3),
+      normalizedUnit('A', 1, { orgaoOrigem: 'Órgão B' }),
+      normalizedUnit('AB', 1),
+      normalizedUnit('AB-X', 2)
+    ];
+
+    const result = deriveUnitHierarchy(records);
+
+    expect(result.map(({ campos }) => campos.unidadePai)).toEqual(['', 'A', 'A-B', '', '', 'AB']);
+    expect(result).not.toBe(records);
+    expect(result[0]).not.toBe(records[0]);
+    expect(records[0].campos.unidadePai).toBe('valor legado');
+  });
+
+  it('rejects missing or inactive parents', () => {
+    expect(() => deriveUnitHierarchy([normalizedUnit('A-B', 2)]))
+      .toThrow(/Pai ausente/);
+    const inactiveParent = normalizedUnit('A', 1);
+    inactiveParent.ativo = false;
+    expect(() => deriveUnitHierarchy([inactiveParent, normalizedUnit('A-B', 2)]))
+      .toThrow(/Pai ausente/);
+    expect(() => deriveUnitHierarchy([
+      normalizedUnit('A', 1, { unidadeOrcamentaria: 'UO 2' }),
+      normalizedUnit('A-B', 2)
+    ])).toThrow(/Pai ausente/);
+  });
+
+  it('rejects duplicate siglas and invalid levels', () => {
+    expect(() => deriveUnitHierarchy([
+      normalizedUnit('A', 1),
+      normalizedUnit('A', 1)
+    ])).toThrow(/Sigla duplicada/);
+    expect(() => deriveUnitHierarchy([normalizedUnit('A', 4)]))
+      .toThrow(/Nível inválido/);
+  });
+
+  it('reports ambiguous active parents', () => {
+    const parent = normalizedUnit('A', 1);
+    const duplicateParent = normalizedUnit('A', 1, { unidadeOrcamentaria: 'UO 2' });
+    duplicateParent.campos.unidadeOrcamentaria = parent.campos.unidadeOrcamentaria;
+    expect(() => deriveUnitHierarchy([parent, duplicateParent, normalizedUnit('A-B', 2)]))
+      .toThrow(/Pai ambíguo/);
+  });
 });
 
 describe('budget link validation', () => {
@@ -45,6 +107,36 @@ describe('budget link validation', () => {
     expect(validateBudgetLink({ vinculoOrcamentario: 'PI', planoInterno: 'PI123' })).toBeNull();
     expect(validateBudgetLink({ vinculoOrcamentario: 'EMPENHO', ordemServico: 'OS1' })).toMatch(/Empenho/);
     expect(validateBudgetLink({ vinculoOrcamentario: 'X' })).toMatch(/inválido/);
+  });
+});
+
+describe('filtros da visão orçamentária', () => {
+  const limits = [
+    { id: 'a', campos: { exercicio: '2026', unidadeResponsavel: 'SEGES', acao: 'A', orcamentoAtualizadoCentavos: 10000 } },
+    { id: 'b', campos: { exercicio: '2025', unidadeResponsavel: 'OUTRA', acao: 'B', orcamentoAtualizadoCentavos: 20000 } }
+  ];
+  const reservations = [
+    { id: 'r1', campos: { limiteId: 'a', demandaId: 'd', justificativa: 'Computadores' } },
+    { id: 'r2', campos: { limiteId: 'a', justificativa: 'Computadores' } },
+    { id: 'r3', campos: { limiteId: 'ausente', justificativa: 'Computadores' } }
+  ];
+  const management = { limits, reservations, linkages: [], movements: [] };
+
+  it('mantém registros sem limite quando não há filtros', () => {
+    const result = filterBudgetRecords(management, [], '', '', '');
+    expect(result.limits).toEqual(limits);
+    expect(result.metricLimits).toEqual(limits);
+    expect(result.reservations).toEqual(reservations);
+  });
+
+  it('associa resultados ao limite uma única vez para os indicadores e respeita os filtros comuns', () => {
+    const result = filterBudgetRecords(management, [], 'computadores', '2026', 'SEGES');
+    expect(result.limits).toEqual([]);
+    expect(result.metricLimits).toEqual([limits[0]]);
+    expect(result.reservations).toEqual(reservations.slice(0, 2));
+    const otherYear = filterBudgetRecords(management, [], 'computadores', '2025', '');
+    expect(otherYear.metricLimits).toEqual([]);
+    expect(otherYear.reservations).toEqual([]);
   });
 });
 

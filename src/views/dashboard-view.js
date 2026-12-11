@@ -1,4 +1,5 @@
-import { element, updateNotice } from '../components/dom.js';
+import { element, loadingState, updateNotice } from '../components/dom.js';
+import { createCompactSearch, createFilterPanel, createTableController, formattedMoneySortValue } from '../components/table-controls.js';
 import { getDataset, formatFieldValue } from '../config/datasets.js';
 import {
   MISSING_VALUE,
@@ -105,54 +106,17 @@ function metric(label, value, detail = '') {
   return card;
 }
 
-export function paginateTable(body, items, renderRow, columnCount, emptyMessage, title) {
-  const pageSize = 10;
-  const pageCount = Math.ceil(items.length / pageSize);
-  let page = 0;
-  const controls = element('nav', 'report-pagination');
-  controls.setAttribute('aria-label', `Paginação: ${title}`);
-  const status = element('span', 'pagination-status');
-  status.setAttribute('aria-live', 'polite');
-  const buttons = element('div', 'pagination-buttons');
-  const previous = element('button', 'button button-secondary button-small', 'Anterior');
-  const next = element('button', 'button button-secondary button-small', 'Próxima');
-  previous.type = next.type = 'button';
-  buttons.append(previous, next);
-  controls.append(status, buttons);
-
-  const renderPage = () => {
-    const start = page * pageSize;
-    const end = Math.min(start + pageSize, items.length);
-    if (!items.length) {
-      const row = element('tr');
-      const cell = element('td', 'empty-state', emptyMessage);
-      cell.colSpan = columnCount;
-      row.append(cell);
-      body.replaceChildren(row);
-    } else {
-      body.replaceChildren(...items.slice(start, end).map(renderRow));
-    }
-    status.textContent = `Mostrando ${start + 1}–${end} de ${items.length} · Página ${page + 1} de ${pageCount}`;
-    previous.disabled = page === 0;
-    next.disabled = page >= pageCount - 1;
-  };
-  previous.addEventListener('click', () => {
-    if (page === 0) return;
-    page -= 1;
-    renderPage();
-    if (previous.disabled) next.focus();
-  });
-  next.addEventListener('click', () => {
-    if (page >= pageCount - 1) return;
-    page += 1;
-    renderPage();
-    if (next.disabled) previous.focus();
-  });
-  renderPage();
-  return pageCount > 1 ? controls : null;
+function reportSortValue(value) {
+  const text = String(value ?? '').trim();
+  const money = formattedMoneySortValue(text);
+  if (money !== null) return money;
+  if (/^-?\d+$/.test(text)) return BigInt(text);
+  if (/^-?\d+(?:,\d+)?%$/.test(text)) return Number(text.slice(0, -1).replace(',', '.'));
+  if (!text || ['Indisponível', 'Aguardando sincronização', 'Valor não informado', 'Situação não classificada'].includes(text)) return null;
+  return text;
 }
 
-function tableCard(title, description, headings, rows, totals, emptyMessage = 'Nenhum registro encontrado para os filtros selecionados.') {
+function tableCard(states, title, description, headings, rows, totals, emptyMessage = 'Nenhum registro encontrado para os filtros selecionados.') {
   const card = element('section', 'content-card report-card');
   const heading = element('div', 'report-heading');
   heading.append(element('h2', '', title), element('p', 'muted', description));
@@ -169,12 +133,17 @@ function tableCard(title, description, headings, rows, totals, emptyMessage = 'N
   for (const label of headings) header.append(element('th', '', label));
   head.append(header);
   const body = element('tbody');
-  const pagination = paginateTable(body, rows, (values) => {
-    const row = element('tr');
-    for (const value of values) row.append(element('td', '', tableValue(value)));
-    return row;
-  }, headings.length, emptyMessage, title);
   table.append(head, body);
+  const state = states[title] ??= {};
+  const pagination = createTableController({ table, title, emptyMessage, state,
+    sorters: headings.map((_, index) => (values) => reportSortValue(values[index])),
+    renderRow: (values) => {
+      const row = element('tr');
+      for (const value of values) row.append(element('td', '', tableValue(value)));
+      return row;
+    }
+  });
+  pagination.setItems(rows);
   if (totals) {
     const footer = element('tfoot');
     const row = element('tr');
@@ -187,7 +156,7 @@ function tableCard(title, description, headings, rows, totals, emptyMessage = 'N
   }
   wrapper.append(table);
   card.append(heading, wrapper);
-  if (pagination) card.append(pagination);
+  card.append(pagination.controls);
   return card;
 }
 
@@ -280,7 +249,7 @@ async function exportExcel(records, columns) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function renderAnalytical(host, records, optionsByKey, columns, columnFilters, update) {
+function renderAnalytical(host, records, optionsByKey, columns, columnFilters, update, state, onOrderChange) {
   const card = element('section', 'content-card report-card');
   const heading = element('div', 'report-heading');
   const title = 'Tabela analítica (detalhamento das iniciativas)';
@@ -313,19 +282,29 @@ function renderAnalytical(host, records, optionsByKey, columns, columnFilters, u
   }
   head.append(header);
   const body = element('tbody');
-  const pagination = paginateTable(body, records, (record) => {
-    const row = element('tr');
-    for (const [key] of columns) row.append(element('td', '', displayValue(record, key)));
-    return row;
-  }, columns.length, 'Nenhum registro encontrado para os filtros selecionados.', title);
   table.append(head, body);
+  const pagination = createTableController({
+    table, title, state, onOrderChange,
+    emptyMessage: 'Nenhum registro encontrado para os filtros selecionados.',
+    sorters: columns.map(([key]) => (record) => {
+      const field = getDataset('demandas').fields.find((item) => item.key === key);
+      if (field?.type === 'money' || field?.type === 'number') return record.campos?.[key] ?? null;
+      return displayValue(record, key);
+    }),
+    renderRow: (record) => {
+      const row = element('tr');
+      for (const [key] of columns) row.append(element('td', '', displayValue(record, key)));
+      return row;
+    }
+  });
+  pagination.setItems(records);
   wrapper.append(table);
   card.append(heading, wrapper);
-  if (pagination) card.append(pagination);
+  card.append(pagination.controls);
   return card;
 }
 
-function renderReports(metricsHost, host, records, optionsByKey, isPublic, columns, columnFilters, update) {
+function renderReports(metricsHost, host, records, optionsByKey, isPublic, columns, columnFilters, update, states, onOrderChange) {
   const units = summarizeDashboard(records, ['unidade']);
   const reportHeadings = STATUS_METRICS.map(([label]) => label);
   const estimateFor = (items) => estimatedAmountsByGroup(items, []).get('[]')?.get('total');
@@ -367,16 +346,16 @@ function renderReports(metricsHost, host, records, optionsByKey, isPublic, colum
       'Situações históricas Empenhada e Em andamento não são contabilizadas como autorizações enquanto o cálculo estiver indisponível.'));
   }
   host.replaceChildren(
-    tableCard('Relatório anual de iniciativas', 'Iniciativas agrupadas por ano e tipo. Valores ausentes são sinalizados.',
+    tableCard(states, 'Relatório anual de iniciativas', 'Iniciativas agrupadas por ano e tipo. Valores ausentes são sinalizados.',
       ['Ano', 'Tipo de iniciativa', 'Qtd. iniciativas', ...reportHeadings, 'Urgentes'],
       annualReportRows(records),
       ['Total geral', '', String(records.length), ...dashboardStatusValues(totalAmounts, []),
         String(records.filter((record) => record.campos?.urgente === true).length)]),
-    tableCard('Resumo por unidade', 'Valores ausentes são sinalizados.',
+    tableCard(states, 'Resumo por unidade', 'Valores ausentes são sinalizados.',
       ['Unidade', 'Qtd. iniciativas', ...reportHeadings],
       units.map((group) => [group.values[0], String(group.count), ...dashboardStatusValues(unitAmounts, group.values)]),
       ['Total geral', String(records.length), ...dashboardStatusValues(totalAmounts, [])]),
-    tableCard('Tabela sintética (resumo por Objeto / Sistema)', 'Iniciativas e valores agrupados por objeto ou sistema.',
+    tableCard(states, 'Tabela sintética (resumo por Objeto / Sistema)', 'Iniciativas e valores agrupados por objeto ou sistema.',
       ['Objeto / Sistema', 'Qtd. iniciativas', ...reportHeadings],
       objectGroups.map((group) => [group.values[0], String(group.count), ...dashboardStatusValues(objectAmounts, group.values)]),
       ['Total geral', String(records.length), ...dashboardStatusValues(totalAmounts, [])])
@@ -412,7 +391,7 @@ function renderReports(metricsHost, host, records, optionsByKey, isPublic, colum
     : ['current', 'capital', 'other'].map((key) => formatAmount(estimateFor(contractRecords.filter((record) => economicCategory(record) === key))));
   const hasContractTotals = !pendingContracts || contractRecords.length > 0;
   host.append(
-    tableCard('Tabela sintética (resumo por contratação)', contractDescription,
+    tableCard(states, 'Tabela sintética (resumo por contratação)', contractDescription,
       ['Contratação', 'Qtd. iniciativas', ...reportHeadings, '% do total'],
       contracts.map((group) => [group.values[0], String(group.count), ...dashboardStatusValues(contractAmounts, group.values),
         incomplete(contractEstimate) || incomplete(contractEstimates.get(JSON.stringify(group.values))?.get('total'))
@@ -420,7 +399,7 @@ function renderReports(metricsHost, host, records, optionsByKey, isPublic, colum
       hasContractTotals ? ['Total sintético (visível)', String(contractRecords.length),
         ...dashboardStatusValues(contractTotalAmounts, []),
         incomplete(contractEstimate) ? 'Indisponível' : dashboardPercentage(contractTotal, contractTotal)] : null, emptyContracts),
-    tableCard('Resumo por contrato e item do contrato', `${contractDescription} Valores por categoria econômica.`,
+    tableCard(states, 'Resumo por contrato e item do contrato', `${contractDescription} Valores por categoria econômica.`,
       ['Contrato', 'Item do contrato', 'Qtd. iniciativas', ...reportHeadings,
         'Despesas correntes', 'Despesas de capital', 'Outras / não informadas'],
       items.map((group) => [...group.values, String(group.count), ...dashboardStatusValues(itemAmounts, group.values),
@@ -429,7 +408,8 @@ function renderReports(metricsHost, host, records, optionsByKey, isPublic, colum
         ...dashboardStatusValues(contractTotalAmounts, []), ...categoryTotals] : null,
       emptyContracts)
   );
-  host.append(renderAnalytical(host, records, optionsByKey, columns, columnFilters, update));
+  host.append(renderAnalytical(host, records, optionsByKey, columns, columnFilters, update,
+    states.analytical ??= {}, onOrderChange));
 }
 
 export async function renderDashboard(content, repository, profile, message, isCurrentPage) {
@@ -451,7 +431,7 @@ export async function renderDashboard(content, repository, profile, message, isC
   actions.append(clear, exportButton);
   heading.append(title, actions);
   content.append(heading);
-  const loading = element('p', 'muted', 'Consultando as iniciativas...');
+  const loading = loadingState('Consultando as iniciativas...');
   content.append(loading);
   try {
     const loaded = await repository.list(getDataset('demandas'));
@@ -464,14 +444,15 @@ export async function renderDashboard(content, repository, profile, message, isC
     const selections = Object.fromEntries(filters.map(([key]) => [key, new Set()]));
     const columnFilters = {};
     let visible = records;
+    let exportRows = records;
+    const tableStates = {};
     const filtersCard = element('section', 'content-card dashboard-filters');
     const filterHeader = element('div', 'report-heading');
     const counter = element('p', 'muted');
     filterHeader.append(element('h2', '', 'Filtros de busca e seleção'), counter);
-    const search = element('input', 'field-input dashboard-search');
-    search.type = 'search';
-    search.placeholder = 'Buscar nas colunas do relatório';
-    search.setAttribute('aria-label', 'Buscar no relatório');
+    const searchControl = createCompactSearch('Buscar no relatório', 'Buscar nas colunas do relatório');
+    const search = searchControl.input;
+    const panel = createFilterPanel();
     const filterGrid = element('div', 'dashboard-filter-grid');
     filterGrid.dataset.view = isPublic ? 'public' : 'restricted';
     const metricsSection = element('section', 'dashboard-metrics-section');
@@ -482,8 +463,11 @@ export async function renderDashboard(content, repository, profile, message, isC
     const update = () => {
       visible = filterDashboardRecords(records, selections, columnFilters, search.value, columns.map(([key]) => key));
       counter.textContent = `Mostrando ${visible.length} de ${records.length} registro(s)`;
+      panel.setCount(Object.values(selections).filter((selection) => selection.size > 0).length);
       exportButton.disabled = visible.length === 0;
-      renderReports(metricsHost, reports, visible, optionsByKey, isPublic, columns, columnFilters, update);
+      for (const state of Object.values(tableStates)) state.page = 0;
+      renderReports(metricsHost, reports, visible, optionsByKey, isPublic, columns, columnFilters, update,
+        tableStates, (ordered) => { exportRows = ordered; });
     };
     for (const [key, label] of filters) {
       filterGrid.append(filterControl(key, optionsByKey[key], label, selections[key], update));
@@ -493,6 +477,7 @@ export async function renderDashboard(content, repository, profile, message, isC
       for (const selection of Object.values(selections)) selection.clear();
       for (const key of Object.keys(columnFilters)) delete columnFilters[key];
       search.value = '';
+      searchControl.updateLabel();
       for (const checkbox of filterGrid.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
       for (const input of filterGrid.querySelectorAll('input[type="search"]')) {
         input.value = '';
@@ -508,17 +493,18 @@ export async function renderDashboard(content, repository, profile, message, isC
     exportButton.addEventListener('click', async () => {
       exportButton.disabled = true;
       try {
-        await exportExcel(visible, columns);
+        await exportExcel(exportRows, columns);
       } catch (error) {
         updateNotice(content, `Não foi possível exportar o relatório: ${error.message}`, 'error');
       } finally {
         if (content.isConnected) exportButton.disabled = visible.length === 0;
       }
     });
-    filtersCard.append(filterHeader, search, filterGrid);
-    loading.remove();
+    panel.content.append(filterGrid);
+    filtersCard.append(filterHeader, searchControl.wrapper, panel.wrapper);
     content.append(filtersCard, metricsSection, reports);
     update();
+    loading.remove();
   } catch (error) {
     loading.textContent = `Não foi possível carregar o painel: ${error.message}`;
     loading.className = 'form-error';

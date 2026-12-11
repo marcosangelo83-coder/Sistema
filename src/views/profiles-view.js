@@ -1,19 +1,22 @@
-import { actionButton, element, updateNotice } from '../components/dom.js';
+import { actionButton, element, loadingState, updateNotice } from '../components/dom.js';
+import { createCompactSearch, createFilterPanel, createTableController } from '../components/table-controls.js';
 import { ACCESS_PROFILES } from '../services/access-profiles.js';
 
 function profileControl(labelText, name, value = '', type = 'text', options = []) {
   const label = element('label', 'field-label', labelText);
   let input;
-  if (type === 'unit') {
+  if (type === 'usuario') {
     input = element('select', 'field-input');
     input.append(new Option('Selecione...', ''));
-    const known = !value || options.includes(value) ? options : [...options, value];
-    for (const unit of known) input.append(new Option(unit, unit));
+    for (const user of options) {
+      input.append(new Option(`${user.campos?.nomeUsuario || user.id} — ${user.campos?.areaLotacao || 'área não definida'}`, user.id));
+    }
+    if (value && !options.some((user) => user.id === value)) input.append(new Option(`${value} (não disponível)`, value));
     input.value = value;
   } else if (type === 'perfil') {
     input = element('select', 'field-input');
     for (const profile of ACCESS_PROFILES) input.append(new Option(profile, profile));
-    input.value = value || 'GESTOR';
+    input.value = value === 'ADMINISTRADOR' ? value : 'USUARIO';
   } else if (type === 'checkbox') {
     input = element('input');
     input.type = 'checkbox';
@@ -30,7 +33,7 @@ function profileControl(labelText, name, value = '', type = 'text', options = []
   return label;
 }
 
-export function openProfileDialog(root, profile = null, unitOptions = []) {
+export function openProfileDialog(root, profile = null, userOptions = []) {
   const dialog = element('dialog', 'record-dialog');
   const form = element('form', 'profile-form');
   const header = element('div', 'dialog-heading');
@@ -51,13 +54,13 @@ export function openProfileDialog(root, profile = null, unitOptions = []) {
     profileControl('E-mail', 'email', profile?.email ?? '', 'email'),
     ...(profile ? [] : [profileControl('Senha inicial (sem UID; trocada no primeiro acesso)', 'senhaInicial', '', 'password')]),
     profileControl('Perfil', 'perfil', profile?.perfil, 'perfil'),
-    profileControl('Unidade (sigla)', 'unidadeBase', profile?.unidadeId ?? '', 'unit', unitOptions),
+    profileControl('Cadastro do usuário', 'usuarioId', profile?.usuarioId ?? '', 'usuario', userOptions),
     profileControl('Perfil ativo', 'ativo', profile?.ativo, 'checkbox')
   );
   const hint = element(
     'p',
     'muted',
-    'GESTOR e COORDENADOR recebem automaticamente a unidade informada e suas subordinadas, conforme a hierarquia cadastrada.'
+    'O usuário vinculado define a área e as áreas subordinadas autorizadas. Perfis antigos permanecem válidos até a revisão.'
   );
   const error = element('p', 'form-error');
   error.dataset.formError = '';
@@ -80,7 +83,7 @@ export function profileValuesFromForm(form) {
     email: data.get('email'),
     senhaInicial: data.get('senhaInicial') ?? '',
     perfil: data.get('perfil'),
-    unidadeBase: data.get('unidadeBase'),
+    usuarioId: data.get('usuarioId'),
     ativo: data.has('ativo')
   };
 }
@@ -106,12 +109,28 @@ export async function renderProfilesPage(content, service, message, isCurrentPag
   );
   content.append(heading, toolbar);
 
-  const loading = element('p', 'muted', 'Carregando perfis...');
+  const loading = loadingState('Carregando perfis...');
   content.append(loading);
   try {
     const profiles = await service.list();
     if (!content.isConnected || !isCurrentPage()) return [];
-    loading.remove();
+    const search = createCompactSearch('Buscar perfis de acesso', 'Buscar perfis...');
+    const panel = createFilterPanel();
+    const filterFields = element('div', 'inline-filter-fields');
+    const profileLabel = element('label', 'field-label', 'Perfil');
+    const profileSelect = element('select', 'field-input');
+    profileSelect.append(new Option('Todos', ''));
+    for (const value of [...new Set(profiles.map((profile) => profile.perfil).filter(Boolean))].sort()) {
+      profileSelect.append(new Option(value, value));
+    }
+    profileLabel.append(profileSelect);
+    const activeLabel = element('label', 'field-label', 'Situação');
+    const activeSelect = element('select', 'field-input');
+    activeSelect.append(new Option('Todas', ''), new Option('Ativo', 'ATIVO'), new Option('Inativo', 'INATIVO'));
+    activeLabel.append(activeSelect);
+    filterFields.append(profileLabel, activeLabel);
+    panel.content.append(filterFields);
+    toolbar.prepend(search.wrapper, panel.wrapper);
     const wrapper = element('div', 'table-scroll');
     const table = element('table', 'data-table');
     const head = element('thead');
@@ -121,33 +140,54 @@ export async function renderProfilesPage(content, service, message, isCurrentPag
     }
     head.append(headRow);
     const body = element('tbody');
-    for (const profile of profiles) {
-      const row = element('tr');
-      row.append(
-        element('td', '', profile.nome ?? ''),
-        element('td', '', profile.email ?? ''),
-        element('td', '', profile.perfil ?? ''),
-        element('td', '', profile.unidadeId ?? ''),
-        element('td', '', (profile.unidadesPermitidas ?? []).join('; ')),
-        element('td', '', profile.ativo === true ? 'Ativo' : 'Inativo')
-      );
-      const actions = element('td', 'row-actions');
-      const edit = actionButton('Editar', 'edit-profile', 'button button-small');
-      edit.dataset.record = profile.id;
-      actions.append(edit);
-      row.append(actions);
-      body.append(row);
-    }
-    if (profiles.length === 0) {
-      const row = element('tr');
-      const cell = element('td', 'empty-state', 'Nenhum perfil encontrado.');
-      cell.colSpan = 7;
-      row.append(cell);
-      body.append(row);
-    }
     table.append(head, body);
+    const pagination = createTableController({
+      table, title: 'Perfis de acesso', emptyMessage: 'Nenhum perfil encontrado.',
+      sorters: [
+        (profile) => profile.nome ?? '',
+        (profile) => profile.email ?? '',
+        (profile) => profile.perfil ?? '',
+        (profile) => profile.unidadeId ?? '',
+        (profile) => (profile.unidadesPermitidas ?? []).join('; '),
+        (profile) => profile.ativo === true ? 'Ativo' : 'Inativo',
+        null
+      ],
+      renderRow: (profile) => {
+        const row = element('tr');
+        row.append(
+          element('td', '', profile.nome ?? ''),
+          element('td', '', profile.email ?? ''),
+          element('td', '', profile.perfil ?? ''),
+          element('td', '', profile.unidadeId ?? ''),
+          element('td', '', (profile.unidadesPermitidas ?? []).join('; ')),
+          element('td', '', profile.ativo === true ? 'Ativo' : 'Inativo')
+        );
+        const actions = element('td', 'row-actions');
+        const edit = actionButton('Editar', 'edit-profile', 'button button-small');
+        edit.dataset.record = profile.id;
+        actions.append(edit);
+        row.append(actions);
+        return row;
+      }
+    });
     wrapper.append(table);
-    content.append(wrapper);
+    content.append(wrapper, pagination.controls);
+    const update = () => {
+      const needle = search.input.value.trim().toLocaleLowerCase('pt-BR');
+      const filtered = profiles.filter((profile) =>
+        (!profileSelect.value || profile.perfil === profileSelect.value)
+        && (!activeSelect.value || (profile.ativo === true) === (activeSelect.value === 'ATIVO'))
+        && (!needle || [profile.nome, profile.email, profile.perfil, profile.unidadeId,
+          ...(profile.unidadesPermitidas ?? [])].some((value) =>
+          String(value ?? '').toLocaleLowerCase('pt-BR').includes(needle))));
+      panel.setCount(Number(Boolean(profileSelect.value)) + Number(Boolean(activeSelect.value)));
+      pagination.setItems(filtered, true);
+    };
+    search.input.addEventListener('input', update);
+    profileSelect.addEventListener('change', update);
+    activeSelect.addEventListener('change', update);
+    update();
+    loading.remove();
     return profiles;
   } catch (error) {
     loading.textContent = `Não foi possível carregar os perfis: ${error.message}`;

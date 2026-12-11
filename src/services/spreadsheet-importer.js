@@ -133,6 +133,9 @@ export async function readSpreadsheetFile(file) {
 }
 
 export async function parseWorkbookFiles(files) {
+  if (files.length === 1 && datasetForFileName(files[0].name).id === 'unidades') {
+    return [await readSpreadsheetFile(files[0])];
+  }
   if (files.length !== SPREADSHEET_DATASETS.length) {
     throw new Error(`Selecione exatamente ${SPREADSHEET_DATASETS.length} planilhas atuais.`);
   }

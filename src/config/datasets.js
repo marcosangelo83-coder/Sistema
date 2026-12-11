@@ -88,14 +88,11 @@ export const SPREADSHEET_DATASETS = [
     sourceFile: 'Cadastro de Unidades.xlsx',
     sourceSheet: 'Estrutura',
     fields: [
-      text('orgaoOrigem', 'Óugão', 'Óugão', 0),
+      text('orgaoOrigem', 'Órgão', 'Órgão', 0),
       text('unidadeOrcamentaria', 'Unidade Orçamentária', 'Unidade Orçamentária', 1),
-      text('diretorias', 'Diretorias', 'Diretorias', 2),
-      text('coordenacaoNivel1', 'Coordenações (n1)', 'Coordenações (n1)', 3),
-      text('coordenacaoNivel2', 'Coordenações (n2)', 'Coordenações (n2)', 4),
-      text('nivel', 'Nível', 'Nível', 5),
-      text('sigla', 'Sigla', 'Sigla', 6),
-      text('unidade', 'Unidade', 'Unidade', 7),
+      text('nivel', 'Nível', 'Nível', 2),
+      text('sigla', 'Área - sigla', 'Área - sigla', 3),
+      text('unidade', 'Descrição', 'Descrição', 4),
       text('unidadePai', 'Unidade superior (hierarquia)', undefined, undefined, { type: 'unit' })
     ]
   },
@@ -106,12 +103,13 @@ export const SPREADSHEET_DATASETS = [
     sourceFile: 'Cadastro de usuários.xlsx',
     sourceSheet: 'Planilha1',
     fields: [
-      text('nivelOrganizacional', 'Nível (organizacional)', 'Nível', 0),
-      text('unidade', 'Unidade', 'Unidade', 1, { type: 'unit' }),
-      text('nomeUsuario', 'Usuário', 'Usuário', 2),
-      text('perfilOrigem', 'Perfil', 'Perfil', 3),
-      text('nivelAcessoOrigem', 'Nível (acesso)', 'Nível', 4),
-      text('email', 'Email', 'Email', 5)
+      text('orgaoOrigem', 'Órgão'),
+      text('unidadeOrcamentaria', 'Unidade Orçamentária'),
+      text('areaLotacao', 'Área'),
+      text('nomeUsuario', 'Usuário', 'Usuário', 0),
+      text('perfilOrigem', 'Perfil', 'Perfil', 1),
+      text('nivelAcessoOrigem', 'Nível (acesso)', 'Nível', 2),
+      text('email', 'Email', 'Email', 3)
     ]
   }
 ];

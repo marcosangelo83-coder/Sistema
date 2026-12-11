@@ -148,7 +148,18 @@ async function renderPage() {
 
   const dataset = getDataset(state.page);
   if (!dataset) return;
-  if (dataset.id === 'demandas') await loadBudgetRecords();
+  if (dataset.id === 'demandas') {
+    try {
+      const currentProfile = await getActiveProfile(state.db, state.user);
+      if (!currentProfile) throw new Error('O perfil de acesso não está ativo.');
+      state.profile = currentProfile;
+    } catch (error) {
+      showNotice(`Não foi possível atualizar o perfil de acesso: ${error.message}`, 'error');
+      return;
+    }
+    if (canManageBudget(state.profile)) await loadBudgetRecords();
+    else state.budgetRecords = [];
+  }
   const inContracts = ['contratos', 'itensContrato'].includes(dataset.id);
   if (inContracts) {
     await loadContractCatalog();
@@ -318,6 +329,8 @@ async function selectWorkbooks(input) {
   try {
     const { parseWorkbookFiles } = await import('./services/spreadsheet-importer.js');
     const parsed = await parseWorkbookFiles(Array.from(input.files || []));
+    const units = parsed.find((item) => item.dataset.id === 'unidades');
+    if (units) units.unitPlan = await state.repository.previewUnitSync(units.records);
     state.preview = parsed;
     state.page = 'importacao';
     state.message = 'Prévia pronta. Revise as contagens antes de importar.';
@@ -335,15 +348,21 @@ async function runImport() {
     return;
   }
   try {
+    const unitItem = state.preview.find((item) => item.dataset.id === 'unidades');
+    if (unitItem && !window.confirm(
+      `Atualizar unidades: ${unitItem.unitPlan.inserted} inclusão(ões), ${unitItem.unitPlan.updated} atualização(ões) e ${unitItem.unitPlan.scopeUpdates.length} perfil(is) afetado(s)? Os limites financeiros existentes devem ser revisados.`
+    )) return;
     const results = [];
-    for (const item of state.preview) {
+    if (unitItem) results.push(await state.repository.synchronizeUnits(unitItem.dataset, unitItem.unitPlan, state.user.uid));
+    for (const item of state.preview.filter((entry) => entry.dataset.id !== 'unidades')) {
       results.push(await state.repository.importNewRecords(item.dataset, item.records, state.user.uid));
     }
     const inserted = results.reduce((sum, result) => sum + result.imported, 0);
     const skipped = results.reduce((sum, result) => sum + result.skipped, 0);
+    const updated = results.reduce((sum, result) => sum + (result.updated ?? 0), 0);
     state.preview = [];
     state.page = 'dashboard';
-    state.message = `Importação concluída: ${inserted} novos registros; ${skipped} existentes ignorados.`;
+    state.message = `Importação concluída: ${inserted} novos registros; ${updated} unidades atualizadas; ${skipped} existentes ignorados. Revise os limites financeiros após alterações na hierarquia.`;
     renderAuthenticatedApp();
   } catch (error) {
     showNotice(`A importação foi interrompida: ${error.message}`, 'error');
@@ -417,6 +436,16 @@ async function handleClick(event) {
   }
   if (action === 'new-record' || action === 'edit-record') {
     const dataset = getDataset(datasetId);
+    if (dataset.id === 'demandas') {
+      try {
+        const currentProfile = await getActiveProfile(state.db, state.user);
+        if (!currentProfile) throw new Error('O perfil de acesso não está ativo.');
+        state.profile = currentProfile;
+      } catch (error) {
+        showNotice(`Não foi possível atualizar o perfil de acesso: ${error.message}`, 'error');
+        return;
+      }
+    }
     const record = action === 'edit-record'
       ? state.records.find((item) => item.id === recordId)
       : null;
@@ -432,25 +461,37 @@ async function handleClick(event) {
       return;
     }
     if (['demandas', 'itensContrato'].includes(dataset.id)) await loadContractCatalog();
+    let unitRecords = [];
+    try {
+      if (dataset.id === 'usuarios') unitRecords = await state.repository.list(getDataset('unidades'));
+    } catch (error) {
+      showNotice(`Não foi possível carregar as áreas: ${error.message}`, 'error');
+      return;
+    }
     const units = isAdministrator(state.profile) ? await loadUnitSiglas() : [];
     openRecordDialog(root, dataset, record, {
-      lookups: buildLookups(dataset, state.records, { budgetRecords: state.budgetRecords, units }),
+      lookups: { ...buildLookups(dataset, state.records, { budgetRecords: state.budgetRecords, units }), unitRecords },
       contractCatalog: ['demandas', 'itensContrato'].includes(dataset.id) ? state.contractCatalog : null,
       allowedUnits: isAdministrator(state.profile) ? null : allowedUnitNames(state.profile),
       budgetOptions: state.budgetRecords.map((item) => [item.id, budgetLabel(item)]),
       readOnlyKeys: dataset.id === 'demandas' && !canManageBudget(state.profile)
         ? BUDGET_FIELD_KEYS
-        : []
+        : dataset.id === 'unidades' ? ['unidadePai'] : []
     });
     return;
   }
   if (action === 'new-profile' || action === 'edit-profile') {
     if (!isAdministrator(state.profile)) return;
-    openProfileDialog(
-      root,
-      action === 'edit-profile' ? state.profileRecords.find((item) => item.id === recordId) : null,
-      await loadUnitSiglas()
-    );
+    try {
+      const users = await state.repository.list(getDataset('usuarios'));
+      openProfileDialog(
+        root,
+        action === 'edit-profile' ? state.profileRecords.find((item) => item.id === recordId) : null,
+        users.filter((user) => user.ativo !== false)
+      );
+    } catch (error) {
+      showNotice(`Não foi possível carregar os usuários: ${error.message}`, 'error');
+    }
     return;
   }
   if (action === 'recalculate-scopes') {
@@ -476,11 +517,28 @@ async function handleClick(event) {
       return;
     }
     const activate = record.ativo === false;
-    const prompt = activate ? 'Restaurar este cadastro?' : 'Desativar este cadastro?';
+    const prompt = !activate && dataset.id === 'usuarios' && record.campos?.perfilUid
+      ? 'Desativar este usuário e suspender sua conta vinculada?'
+      : activate ? 'Restaurar este cadastro?' : 'Desativar este cadastro?';
     if (!window.confirm(prompt)) return;
     try {
+      if (dataset.id === 'unidades') {
+        const units = await state.repository.list(dataset);
+        const rows = units.filter((unit) => unit.id === record.id ? activate : unit.ativo !== false)
+          .map((unit) => ({ fields: unit.campos }));
+        const plan = await state.repository.previewUnitSync(rows, { id: record.id, active: activate });
+        if (plan.scopeUpdates.length && !window.confirm(
+          `Esta alteração atualiza ${plan.scopeUpdates.length} perfil(is). Confirma? Revise também os limites financeiros.`
+        )) return;
+        await state.repository.synchronizeUnits(dataset, plan, state.user.uid);
+        state.message = 'Situação da área atualizada. Revise os limites financeiros.';
+        await renderPage();
+        return;
+      }
       await state.repository.setActive(dataset, record, activate, state.user.uid);
-      state.message = activate ? 'Cadastro restaurado.' : 'Cadastro desativado.';
+      state.message = activate && dataset.id === 'usuarios' && record.campos?.perfilUid
+        ? 'Cadastro restaurado. Reative o perfil de acesso separadamente, se necessário.'
+        : activate ? 'Cadastro restaurado.' : 'Cadastro desativado.';
       await renderPage();
     } catch (error) {
       showNotice(`Não foi possível atualizar o cadastro: ${error.message}`, 'error');
@@ -614,14 +672,19 @@ async function handleSubmit(event) {
     try {
       const units = await state.repository.list(getDataset('unidades'));
       const values = profileValuesFromForm(form);
+      if (values.perfil !== 'ADMINISTRADOR' && !values.usuarioId) {
+        throw new Error('Vincule o perfil a um cadastro de usuário.');
+      }
       if (!String(values.uid).trim()) {
         const email = String(values.email).trim();
         if (!email) throw new Error('Informe o e-mail para criar a conta.');
         validateNewPassword(values.senhaInicial);
-        values.uid = await createAuthAccount(state.firebaseConfig, email, values.senhaInicial);
-        values.precisaTrocarSenha = true;
+        await createAuthAccount(state.firebaseConfig, email, values.senhaInicial, async (uid) => {
+          await state.accessProfiles.save({ ...values, uid, precisaTrocarSenha: true }, units, state.user.uid);
+        }, (uid) => state.accessProfiles.existsOnServer(uid));
+      } else {
+        await state.accessProfiles.save(values, units, state.user.uid);
       }
-      await state.accessProfiles.save(values, units, state.user.uid);
       form.closest('dialog').close();
       state.message = 'Perfil de acesso salvo.';
       await renderPage();
@@ -636,6 +699,16 @@ async function handleSubmit(event) {
   const dataset = getDataset(form.dataset.dataset);
   if (!dataset) return;
   const recordId = form.dataset.record || null;
+  if (dataset.id === 'demandas') {
+    try {
+      const currentProfile = await getActiveProfile(state.db, state.user);
+      if (!currentProfile) throw new Error('O perfil de acesso não está ativo.');
+      state.profile = currentProfile;
+    } catch (error) {
+      form.querySelector('[data-form-error]').textContent = `Não foi possível atualizar o perfil de acesso: ${error.message}`;
+      return;
+    }
+  }
   const currentRecord = recordId
     ? state.records.find((record) => record.id === recordId)
     : null;
@@ -655,6 +728,45 @@ async function handleSubmit(event) {
   errorOutput.textContent = '';
   try {
     const values = valuesFromForm(form, dataset);
+    if (dataset.id === 'demandas' && !canManageDemand(state.profile, { campos: { unidade: values.unidade } })) {
+      throw new Error('A unidade escolhida está fora do seu escopo de acesso.');
+    }
+    if (dataset.id === 'unidades') {
+      if (currentRecord && currentRecord.campos?.sigla !== values.sigla) {
+        throw new Error('A sigla identifica a área e não pode ser alterada. Cadastre uma nova área.');
+      }
+      const currentUnits = await state.repository.list(dataset);
+      if (!recordId && currentUnits.some((unit) => unit.campos?.sigla === values.sigla)) {
+        throw new Error('Já existe uma área com esta sigla. Edite ou restaure o cadastro existente.');
+      }
+      if (currentRecord) {
+        const latest = currentUnits.find((unit) => unit.id === recordId);
+        if (!latest || JSON.stringify(latest.campos) !== JSON.stringify(currentRecord.campos)) {
+          throw new Error('A área foi alterada. Feche o formulário e tente novamente.');
+        }
+      }
+      const rows = currentUnits.filter((unit) => unit.ativo !== false && unit.id !== recordId)
+        .map((unit) => ({ fields: unit.campos }));
+      rows.push({ fields: values });
+      const plan = await state.repository.previewUnitSync(rows);
+      for (const unit of currentUnits) {
+        const previous = plan.units.find((item) => item.previous?.id === unit.id)?.previous;
+        if (unit.ativo !== false && (!previous || JSON.stringify(previous.campos) !== JSON.stringify(unit.campos))) {
+          throw new Error('As áreas foram alteradas. Feche o formulário e tente novamente.');
+        }
+      }
+      if (plan.scopeUpdates.length && !window.confirm(
+        `Esta alteração atualiza o escopo de ${plan.scopeUpdates.length} perfil(is). Confirma? Revise também os limites financeiros.`
+      )) {
+        submit.disabled = false;
+        return;
+      }
+      await state.repository.synchronizeUnits(dataset, plan, state.user.uid);
+      form.closest('dialog').close();
+      state.message = 'Área salva. Revise os limites financeiros após alterações na hierarquia.';
+      await renderPage();
+      return;
+    }
     if (dataset.id === 'demandas' && !canManageBudget(state.profile)) {
       // Campos desabilitados não vêm do formulário; preserva o valor atual.
       for (const key of BUDGET_FIELD_KEYS) {
@@ -664,7 +776,10 @@ async function handleSubmit(event) {
     const linkError = dataset.id === 'demandas' ? validateBudgetLink(values) : null;
     if (linkError) throw new Error(linkError);
     if (dataset.id === 'demandas') await registerMissingContracts(values);
-    await state.repository.save(dataset, values, state.user.uid, recordId || undefined);
+    const unitRecords = dataset.id === 'usuarios'
+      ? await state.repository.list(getDataset('unidades'))
+      : [];
+    await state.repository.save(dataset, values, state.user.uid, recordId || undefined, unitRecords);
     form.closest('dialog').close();
     state.message = 'Cadastro salvo.';
     await renderPage();

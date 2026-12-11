@@ -1,0 +1,16 @@
+[hidden] { display: none !important; }
+.legacy-filter-actions, .legacy-pagination { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.legacy-filter-actions button, .legacy-pagination button, .legacy-pagination select, #globalSearch {
+  border: 1px solid #94a3b8; border-radius: .4rem; background: white; color: #1e3a5f; padding: .4rem .65rem;
+}
+.legacy-filter-actions button:hover, .legacy-pagination button:not(:disabled):hover { background: #eff6ff; }
+.legacy-pagination { padding: .8rem 1.25rem; font-size: .8rem; color: #334155; }
+.legacy-pagination button:disabled { opacity: .5; cursor: not-allowed; }
+.legacy-sort { text-align: inherit; color: inherit; font: inherit; }
+.legacy-sort:hover { color: #1d4ed8; }
+.legacy-sort:focus-visible, .legacy-pagination :focus-visible, .legacy-filter-actions :focus-visible,
+.filter-dropdown-container button:focus-visible, th button:focus-visible, #globalSearch:focus-visible {
+  outline: 2px solid #2563eb; outline-offset: 2px;
+}
+#globalSearchPanel label { display: block; font-size: .8rem; margin-bottom: .3rem; }
+#globalSearch { width: min(100%, 32rem); }

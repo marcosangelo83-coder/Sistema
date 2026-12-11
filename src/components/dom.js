@@ -6,6 +6,12 @@ export function element(tag, className = '', text) {
   return item;
 }
 
+export function loadingState(message) {
+  const status = element('p', 'muted', message);
+  status.setAttribute('role', 'status');
+  return status;
+}
+
 /** Cria botão de ação acessível a partir de identificadores internos do sistema. */
 export function actionButton(label, action, className = 'button button-secondary', datasetId = '', recordId = '') {
   const button = element('button', className, label);

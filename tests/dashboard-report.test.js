@@ -11,7 +11,8 @@ import {
   statusAmountsByGroup,
   summarizeDashboard
 } from '../src/services/dashboard-report.js';
-import { annualReportRows, dashboardStatusValues, paginateTable, PRIVATE_COLUMNS } from '../src/views/dashboard-view.js';
+import { annualReportRows, dashboardStatusValues, PRIVATE_COLUMNS } from '../src/views/dashboard-view.js';
+import { createTableController, formattedMoneySortValue, sortedTableRows } from '../src/components/table-controls.js';
 import { normalizeDemandStatus } from '../src/services/demand-status.js';
 import { getDataset } from '../src/config/datasets.js';
 import { formatCents } from '../src/utils/money.js';
@@ -65,21 +66,35 @@ describe('relatórios da visão geral', () => {
       append(...children) { this.children.push(...children); }
       replaceChildren(...children) { this.children = children; }
       setAttribute(key, value) { this.attributes[key] = value; }
+      querySelector() { return null; }
       addEventListener(name, callback) { this.events[name] = callback; }
       focus() {}
       click() { if (!this.disabled) this.events.click(); }
     }
     vi.stubGlobal('document', { createElement: (tag) => new TestElement(tag) });
+    vi.stubGlobal('Option', class {
+      constructor(text, value) { this.textContent = text; this.value = value; }
+    });
     try {
       const body = new TestElement('tbody');
+      const header = new TestElement('th');
+      header.textContent = 'Valor';
+      const table = {
+        querySelector: () => body,
+        querySelectorAll: () => [header]
+      };
       const renderRow = (item) => {
         const row = new TestElement('tr');
         row.value = item;
         return row;
       };
-      const controls = paginateTable(body, Array.from({ length: 23 }, (_, index) => index + 1),
-        renderRow, 2, 'Nenhum registro', 'Teste');
-      const [status, buttons] = controls.children;
+      const state = {};
+      const controller = createTableController({
+        table, title: 'Teste', state, renderRow, emptyMessage: 'Nenhum registro',
+        sorters: [(item) => item]
+      });
+      controller.setItems(Array.from({ length: 23 }, (_, index) => index + 1));
+      const [status, sizeLabel, buttons] = controller.controls.children;
       const [previous, next] = buttons.children;
       expect(body.children.map((row) => row.value)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       expect(previous.disabled).toBe(true);
@@ -91,13 +106,48 @@ describe('relatórios da visão geral', () => {
       expect(next.disabled).toBe(true);
       previous.click();
       expect(body.children[0].value).toBe(11);
-      expect(paginateTable(body, [1], renderRow, 2, 'Nenhum registro', 'Teste')).toBeNull();
+      const size = sizeLabel.children[0];
+      expect(size.children.map((option) => option.value)).toEqual(['10', '25', '50', '100']);
+      size.value = '25';
+      size.events.change();
+      expect(body.children).toHaveLength(23);
+      expect(state.page).toBe(0);
+      header.children[0].click();
       expect(body.children[0].value).toBe(1);
-      expect(paginateTable(body, [], renderRow, 2, 'Nenhum registro', 'Teste')).toBeNull();
+      header.children[0].click();
+      expect(body.children[0].value).toBe(23);
+      expect(controller.getSortedItems()).toHaveLength(23);
+      controller.setItems([1], true);
+      expect(body.children[0].value).toBe(1);
+      controller.setItems([], true);
       expect(body.children[0].children[0].textContent).toBe('Nenhum registro');
+      controller.setItems(Array.from({ length: 105 }, (_, index) => index + 1), true);
+      for (const limit of [10, 25, 50, 100]) {
+        size.value = String(limit);
+        size.events.change();
+        expect(body.children).toHaveLength(limit);
+        expect(body.children[0].value).toBe(105);
+        while (!next.disabled) next.click();
+        expect(body.children.at(-1).value).toBe(1);
+        expect(state.page).toBe(Math.ceil(105 / limit) - 1);
+      }
+      controller.setItems([2, 1], true);
+      expect(state.size).toBe(100);
+      expect(state.direction).toBe('desc');
+      expect(body.children.map((row) => row.value)).toEqual([2, 1]);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('ordena valores monetários numericamente e mantém a ordem de valores iguais e ausentes', () => {
+    const rows = ['R$ 10,00', '', 'R$ 2,00', 'R$ 2,00', '-R$ 1,00'];
+    expect(sortedTableRows(rows, formattedMoneySortValue)).toEqual([
+      '-R$ 1,00', 'R$ 2,00', 'R$ 2,00', 'R$ 10,00', ''
+    ]);
+    expect(sortedTableRows(rows, formattedMoneySortValue, 'desc')).toEqual([
+      'R$ 10,00', 'R$ 2,00', 'R$ 2,00', '-R$ 1,00', ''
+    ]);
   });
 
   it('inclui as colunas da planilha, exceto valor empenhado, na tabela e exportação restritas', () => {

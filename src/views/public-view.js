@@ -1,4 +1,5 @@
 import { element } from '../components/dom.js';
+import { createCompactSearch, createFilterPanel, createTableController } from '../components/table-controls.js';
 import { DEMAND_STATUS_SUGGESTIONS } from '../services/demand-status.js';
 import { publicDemandStatus } from '../services/public-demand-projection.js';
 import { formatCents } from '../utils/money.js';
@@ -23,7 +24,15 @@ function filteredRecords(records, search, year, status) {
   );
 }
 
-function renderResults(host, records) {
+function publicValues(record) {
+  return [
+    record.id, record.ano, record.unidade, record.area, record.objeto, publicDemandStatus(record),
+    record.natureza === 'PROJETO' ? 'Projeto' : record.natureza === 'DESPESA_CONTINUADA' ? 'Despesa continuada' : '',
+    formatCents(record.valorEstimadoCentavos), record.urgente ? 'Sim' : 'Não', record.prazoUrgencia
+  ];
+}
+
+function renderResults(host, records, state, onOrderChange) {
   const wrapper = element('div', 'table-scroll');
   const table = element('table', 'data-table');
   const head = element('thead');
@@ -33,38 +42,22 @@ function renderResults(host, records) {
   }
   head.append(heading);
   const body = element('tbody');
-  if (!records.length) {
-    const row = element('tr');
-    const empty = element('td', 'empty-state', 'Nenhuma iniciativa encontrada.');
-    empty.colSpan = 10;
-    row.append(empty);
-    body.append(row);
-  }
-  for (const record of records) {
-    const row = element('tr');
-    const status = publicDemandStatus(record);
-    const values = [
-      record.id,
-      record.ano,
-      record.unidade,
-      record.area,
-      record.objeto,
-      status,
-      record.natureza === 'PROJETO'
-        ? 'Projeto'
-        : record.natureza === 'DESPESA_CONTINUADA'
-          ? 'Despesa continuada'
-          : '',
-      formatCents(record.valorEstimadoCentavos),
-      record.urgente ? 'Sim' : 'Não',
-      record.prazoUrgencia
-    ];
-    for (const value of values) row.append(element('td', '', value ?? ''));
-    body.append(row);
-  }
   table.append(head, body);
+  const pagination = createTableController({
+    table, title: 'Consulta pública', state, onOrderChange,
+    emptyMessage: 'Nenhuma iniciativa encontrada.',
+    sorters: Array.from({ length: 10 }, (_, index) => (record) =>
+      index === 7 ? record.valorEstimadoCentavos ?? null : publicValues(record)[index] ?? ''),
+    renderRow: (record) => {
+      const row = element('tr');
+      publicValues(record).forEach((value, index) =>
+        row.append(element('td', index === 7 ? 'numeric-cell' : '', value ?? '')));
+      return row;
+    }
+  });
+  pagination.setItems(records);
   wrapper.append(table);
-  host.replaceChildren(wrapper);
+  host.replaceChildren(wrapper, pagination.controls);
 }
 
 function downloadCsv(records) {
@@ -119,10 +112,10 @@ export function renderPublicConsultation(root, records) {
   );
 
   const toolbar = element('section', 'public-toolbar');
-  const search = element('input', 'field-input search-input');
-  search.type = 'search';
-  search.placeholder = 'Buscar ID, unidade, área ou objeto';
-  search.setAttribute('aria-label', 'Buscar iniciativas públicas');
+  const searchControl = createCompactSearch('Buscar iniciativas públicas', 'Buscar ID, unidade, área ou objeto');
+  const search = searchControl.input;
+  const panel = createFilterPanel();
+  const filterFields = element('div', 'inline-filter-fields');
   const yearSelect = element('select', 'field-input filter-input');
   yearSelect.setAttribute('aria-label', 'Filtrar por ano');
   yearSelect.append(new Option('Todos os anos', ''));
@@ -138,25 +131,34 @@ export function renderPublicConsultation(root, records) {
   for (const status of statuses) statusSelect.append(new Option(status, status));
   const exportButton = element('button', 'button button-primary', 'Exportar CSV');
   exportButton.type = 'button';
-  toolbar.append(search, yearSelect, statusSelect, exportButton);
+  const yearLabel = element('label', 'field-label', 'Ano');
+  const statusLabel = element('label', 'field-label', 'Situação');
+  yearLabel.append(yearSelect);
+  statusLabel.append(statusSelect);
+  filterFields.append(yearLabel, statusLabel);
+  panel.content.append(filterFields);
+  toolbar.append(searchControl.wrapper, panel.wrapper, exportButton);
 
   const resultCount = element('p', 'muted');
   const resultHost = element('div', 'table-host');
   const publicNotice = element('p', 'muted public-notice', 'Dados publicados para consulta; alterações e cadastros não estão disponíveis nesta página.');
   root.append(heading, toolbar, resultCount, resultHost, publicNotice);
 
+  const tableState = {};
+  let ordered = [];
   const update = () => {
     const visible = filteredRecords(records, search.value, yearSelect.value, statusSelect.value);
     resultCount.textContent = `${visible.length} iniciativa(s)`;
-    renderResults(resultHost, visible);
+    panel.setCount(Number(Boolean(yearSelect.value)) + Number(Boolean(statusSelect.value)));
+    tableState.page = 0;
+    renderResults(resultHost, visible, tableState, (items) => { ordered = items; });
     exportButton.disabled = visible.length === 0;
   };
   search.addEventListener('input', update);
   yearSelect.addEventListener('change', update);
   statusSelect.addEventListener('change', update);
   exportButton.addEventListener('click', () => {
-    const visible = filteredRecords(records, search.value, yearSelect.value, statusSelect.value);
-    if (visible.length) downloadCsv(visible);
+    if (ordered.length) downloadCsv(ordered);
   });
   update();
 }

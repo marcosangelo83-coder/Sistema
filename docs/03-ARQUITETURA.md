@@ -19,13 +19,13 @@ Firebase Authentication estabelece a sessão. Cloud Firestore mantém `demandas`
 
 Perfis ativos consultam todas as demandas; operações de escrita são permitidas a `ADMINISTRADOR` ou a usuários cujo `unidadesPermitidas` contenha o nome exato da unidade da demanda. As regras do Firestore aplicam a mesma validação da interface. A rota pública lê apenas a projeção restrita `demandasPublicas`, com leitura limitada a registros ativos. Criação, edição, desativação e restauração gravam eventos de auditoria; exclusões físicas são bloqueadas.
 
-O módulo financeiro usa coleções próprias para não migrar nem sobrescrever os documentos legados de `orcamentos`. Operações de limite, reserva, conversão, cancelamento e empenho usam transações Firestore e criam movimentações append-only; os totais calculados são alterados junto com a movimentação relacionada. A interface e as regras locais restringem esses documentos a perfis financeiros ativos e as regras exigem consistência entre saldo e evento. `ADMINISTRADOR` cadastra/ajusta limites; `ADMINISTRADOR` e `GESTOR` podem reservar, converter e registrar empenhos. `COORDENADOR` permanece sem acesso financeiro. Essa matriz preserva os perfis atuais e deve ser confirmada pela área responsável.
+O módulo financeiro usa coleções próprias para não migrar nem sobrescrever os documentos legados de `orcamentos`. Operações de limite, reserva, conversão, cancelamento e empenho usam transações Firestore e criam movimentações append-only; os totais calculados são alterados junto com a movimentação relacionada. A interface e as regras locais restringem essas operações ao `ADMINISTRADOR`.
 
 ## 4. Importação
 
 O navegador lê XLSX escolhido pelo operador, valida nome, aba, número e ordem dos cabeçalhos, apresenta contagens antes de gravar e cria somente documentos ausentes. Linhas vazias são ignoradas; linhas parciais são preservadas. IDs de origem combinam cadastro e linha. Valores monetários são normalizados para centavos inteiros.
 
-As planilhas não são incluídas no bundle. O cadastro de usuários importado permanece separado de `perfisAcesso` e não cria contas de autenticação.
+As planilhas não são incluídas no bundle. A importação de usuários não cria contas; o administrador vincula explicitamente os cadastros a `perfisAcesso`.
 
 ## 5. Limites da versão inicial
 

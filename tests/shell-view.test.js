@@ -56,6 +56,6 @@ describe('navegação por módulos', () => {
     expect(renderMenus({ perfil: 'COORDENADOR' })).toEqual([
       { label: 'Iniciativas', pages: ['dashboard', 'demandas'] }
     ]);
-    expect(renderMenus({ perfil: 'GESTOR' })[1].pages).toEqual(['gestao-orcamentaria']);
+    expect(renderMenus({ perfil: 'GESTOR' })).toHaveLength(1);
   });
 });

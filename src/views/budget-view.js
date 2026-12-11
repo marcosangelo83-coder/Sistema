@@ -1,4 +1,5 @@
-import { actionButton, element, updateNotice } from '../components/dom.js';
+import { actionButton, element, loadingState, updateNotice } from '../components/dom.js';
+import { createCompactSearch, createFilterPanel, createTableController, formattedMoneySortValue } from '../components/table-controls.js';
 import { FINANCIAL_LINK_TYPES, availableBudgetCents } from '../services/budget-ledger.js';
 import { unitSiglas } from '../services/lookups.js';
 import { formatCents, parseMoneyToCents } from '../utils/money.js';
@@ -70,7 +71,7 @@ export async function renderBudgetPage(
     toolbar.append(actionButton('Novo limite orçamentário', 'budget-new-limit', 'button button-primary'));
   }
   content.append(heading, toolbar);
-  const loading = element('p', 'muted', 'Carregando movimentações orçamentárias...');
+  const loading = loadingState('Carregando movimentações orçamentárias...');
   content.append(loading);
 
   try {
@@ -81,32 +82,60 @@ export async function renderBudgetPage(
       service.listMovements()
     ]);
     if (!content.isConnected || !isCurrentPage()) return null;
-    loading.remove();
     const management = { limits, reservations, linkages, movements };
-    const activeLimits = limits.filter((record) => record.ativo !== false);
-    const total = (key) => activeLimits.reduce(
-      (sum, record) => sum + BigInt(record.campos?.[key] ?? 0),
-      0n
-    );
-    const available = activeLimits.reduce(
-      (sum, record) => sum + BigInt(availableBudgetCents(record.campos)),
-      0n
-    );
-    const metrics = element('section', 'metrics-grid');
-    for (const [label, cents] of [
-      ['Limite atualizado', total('orcamentoAtualizadoCentavos')],
-      ['Reservado', total('orcamentoReservadoCentavos')],
-      ['Vinculado', total('valorVinculadoCentavos')],
-      ['Empenhado', total('valorEmpenhadoCentavos')],
-      ['Disponível', available]
-    ]) metrics.append(metric(label, formatCents(cents)));
-    content.append(metrics);
-
-    content.append(renderBudgetReport(activeLimits));
-    content.append(renderLimits(activeLimits, profile));
-    content.append(renderReservations(reservations, demandRecords, limits));
-    content.append(renderLinkages(linkages, demandRecords, limits));
-    content.append(renderMovements(movements, limits));
+    const search = createCompactSearch('Buscar no orçamento', 'Buscar no orçamento...');
+    const panel = createFilterPanel();
+    const filterFields = element('div', 'inline-filter-fields');
+    const yearLabel = element('label', 'field-label', 'Exercício');
+    const year = element('select', 'field-input');
+    year.append(new Option('Todos', ''));
+    for (const value of [...new Set(limits.map((limit) => limit.campos?.exercicio).filter(Boolean))].sort().reverse()) {
+      year.append(new Option(value, value));
+    }
+    yearLabel.append(year);
+    const unitLabel = element('label', 'field-label', 'Unidade responsável');
+    const unit = element('select', 'field-input');
+    unit.append(new Option('Todas', ''));
+    for (const value of [...new Set(limits.map((limit) => limit.campos?.unidadeResponsavel).filter(Boolean))].sort()) {
+      unit.append(new Option(value, value));
+    }
+    unitLabel.append(unit);
+    filterFields.append(yearLabel, unitLabel);
+    panel.content.append(filterFields);
+    toolbar.prepend(search.wrapper, panel.wrapper);
+    const results = element('div', 'budget-results');
+    content.append(results);
+    const states = {};
+    const update = () => {
+      const selected = filterBudgetRecords(management, demandRecords, search.input.value, year.value, unit.value);
+      panel.setCount(Number(Boolean(year.value)) + Number(Boolean(unit.value)));
+      for (const state of Object.values(states)) state.page = 0;
+      const total = (key) => selected.metricLimits.reduce(
+        (sum, record) => sum + BigInt(record.campos?.[key] ?? 0), 0n
+      );
+      const available = selected.metricLimits.reduce(
+        (sum, record) => sum + BigInt(availableBudgetCents(record.campos)), 0n
+      );
+      const metrics = element('section', 'metrics-grid');
+      for (const [label, cents] of [
+        ['Limite atualizado', total('orcamentoAtualizadoCentavos')],
+        ['Reservado', total('orcamentoReservadoCentavos')],
+        ['Vinculado', total('valorVinculadoCentavos')],
+        ['Empenhado', total('valorEmpenhadoCentavos')],
+        ['Disponível', available]
+      ]) metrics.append(metric(label, formatCents(cents)));
+      results.replaceChildren(metrics,
+        renderBudgetReport(selected.metricLimits, states),
+        renderLimits(selected.limits, profile, states),
+        renderReservations(selected.reservations, demandRecords, limits, states),
+        renderLinkages(selected.linkages, demandRecords, limits, states),
+        renderMovements(selected.movements, limits, states));
+    };
+    search.input.addEventListener('input', update);
+    year.addEventListener('change', update);
+    unit.addEventListener('change', update);
+    update();
+    loading.remove();
     return management;
   } catch (error) {
     loading.textContent = `Não foi possível carregar o módulo orçamentário: ${error.message}`;
@@ -226,14 +255,80 @@ function metric(label, value) {
   return card;
 }
 
-function renderLimits(limits, profile) {
+export function filterBudgetRecords(management, demands, search, year, unit) {
+  const { limits, reservations, linkages, movements } = management;
+  const limitById = new Map(limits.map((limit) => [limit.id, limit]));
+  const demandNames = new Map(demands.map((demand) => [
+    demand.id, `${demand.campos?.unidade ?? ''} — ${demand.campos?.objetoSistema ?? demand.id}`
+  ]));
+  const needle = search.trim().toLocaleLowerCase('pt-BR');
+  const matches = (values) => !needle || values.some((value) =>
+    String(value ?? '').toLocaleLowerCase('pt-BR').includes(needle));
+  const permitted = (limit) => (!year && !unit) || Boolean(limit
+    && (!year || String(limit.campos?.exercicio ?? '') === year)
+    && (!unit || limit.campos?.unidadeResponsavel === unit));
+  const namedLimit = (id) => {
+    const limit = limitById.get(id);
+    return limit ? limitLabel(limit) : id;
+  };
+  const eligibleLimits = limits.filter((record) => record.ativo !== false && permitted(record));
+  const selectedLimits = eligibleLimits.filter((record) => {
+    const fields = record.campos ?? {};
+    return matches([
+      fields.exercicio, fields.unidadeResponsavel, `${fields.acao ?? ''} / ${fields.ptres ?? ''}`,
+      `${fields.fonteRecursos ?? ''} / ${fields.po ?? ''}`, formatCents(fields.orcamentoAtualizadoCentavos),
+      formatCents(fields.orcamentoReservadoCentavos), formatCents(fields.valorVinculadoCentavos),
+      formatCents(fields.valorEmpenhadoCentavos), formatCents(availableBudgetCents(fields)),
+      fields.situacao ?? 'ATIVO'
+    ]);
+  });
+  const selectedReservations = reservations.filter((record) => {
+    const fields = record.campos ?? {};
+    return permitted(limitById.get(fields.limiteId)) && matches([
+      namedLimit(fields.limiteId), demandNames.get(fields.demandaId) ?? fields.demandaId,
+      formatCents(fields.valorCentavos), fields.situacao, fields.justificativa
+    ]);
+  });
+  const selectedLinkages = linkages.filter((record) => {
+    const fields = record.campos ?? {};
+    return permitted(limitById.get(fields.limiteId)) && matches([
+      namedLimit(fields.limiteId), demandNames.get(fields.demandaId) ?? fields.demandaId,
+      linkTypeLabel(fields.tipo), fields.identificador, formatCents(fields.valorCentavos),
+      formatCents(fields.valorEmpenhadoCentavos)
+    ]);
+  });
+  const selectedMovements = movements.filter((record) => {
+    const created = record.createdAt?.toDate?.();
+    return permitted(limitById.get(record.limiteId)) && matches([
+      created ? created.toLocaleString('pt-BR') : '—', namedLimit(record.limiteId),
+      movementLabel(record.acao), formatCents(record.valorCentavos), record.justificativa, record.usuarioId
+    ]);
+  });
+  const metricLimits = [...selectedLimits];
+  if (needle) {
+    const associatedIds = new Set([
+      ...selectedReservations.map((record) => record.campos?.limiteId),
+      ...selectedLinkages.map((record) => record.campos?.limiteId),
+      ...selectedMovements.map((record) => record.limiteId)
+    ]);
+    const matchingIds = new Set(selectedLimits.map((record) => record.id));
+    for (const limit of eligibleLimits) {
+      if (associatedIds.has(limit.id) && !matchingIds.has(limit.id)) metricLimits.push(limit);
+    }
+  }
+  return {
+    limits: selectedLimits, metricLimits, reservations: selectedReservations,
+    linkages: selectedLinkages, movements: selectedMovements
+  };
+}
+
+function renderLimits(limits, profile, states) {
   const card = section('Limites orçamentários', 'Controla o valor atualizado e os saldos calculados.');
   const table = tableWithHeaders([
     'Exercício', 'Unidade responsável', 'Ação / PTRES', 'Fonte / PO', 'Atualizado',
     'Reservado', 'Vinculado', 'Empenhado', 'Disponível', 'Situação', 'Ações'
   ]);
-  const body = table.querySelector('tbody');
-  if (!limits.length) appendEmpty(body, 11, 'Nenhum limite foi cadastrado.');
+  const rows = [];
   for (const record of limits) {
     const fields = record.campos ?? {};
     const row = element('tr');
@@ -255,19 +350,19 @@ function renderLimits(limits, profile) {
     }
     actions.append(recordAction('Nova reserva', 'budget-reserve', 'limit', record.id));
     row.append(actions);
-    body.append(row);
+    rows.push(row);
   }
-  card.append(table);
+  appendPaged(card, table, rows, states, 'Limites orçamentários', 'Nenhum limite encontrado.', [4, 5, 6, 7, 8], 10);
   return card;
 }
 
-function renderBudgetReport(limits) {
+function renderBudgetReport(limits, states) {
   const card = section('Relatório consolidado', 'Totais por exercício e unidade responsável.');
   const table = tableWithHeaders([
     'Exercício', 'Unidade', 'Limites', 'Atualizado', 'Reservado',
     'Vinculado', 'Empenhado', 'Disponível'
   ]);
-  const body = table.querySelector('tbody');
+  const rows = [];
   const summaries = new Map();
   for (const limit of limits) {
     const fields = limit.campos ?? {};
@@ -294,7 +389,6 @@ function renderBudgetReport(limits) {
     right.exercicio.localeCompare(left.exercicio, 'pt-BR')
     || left.unidade.localeCompare(right.unidade, 'pt-BR')
   );
-  if (!ordered.length) appendEmpty(body, 8, 'Não há dados para consolidar.');
   for (const summary of ordered) {
     const row = element('tr');
     for (const value of [
@@ -307,13 +401,13 @@ function renderBudgetReport(limits) {
       formatCents(summary.empenhado),
       formatCents(summary.disponivel)
     ]) row.append(element('td', '', value));
-    body.append(row);
+    rows.push(row);
   }
-  card.append(table);
+  appendPaged(card, table, rows, states, 'Relatório consolidado', 'Não há dados para consolidar.', [3, 4, 5, 6, 7]);
   return card;
 }
 
-function renderReservations(reservations, demands, limits) {
+function renderReservations(reservations, demands, limits, states) {
   const demandNames = new Map(demands.map((demand) => [
     demand.id,
     `${demand.campos?.unidade ?? ''} — ${demand.campos?.objetoSistema ?? demand.id}`
@@ -321,8 +415,7 @@ function renderReservations(reservations, demands, limits) {
   const limitNames = new Map(limits.map((limit) => [limit.id, limitLabel(limit)]));
   const card = section('Reservas', 'Valores separados do saldo disponível até conversão ou cancelamento.');
   const table = tableWithHeaders(['Limite', 'Iniciativa', 'Valor', 'Situação', 'Justificativa', 'Ações']);
-  const body = table.querySelector('tbody');
-  if (!reservations.length) appendEmpty(body, 6, 'Nenhuma reserva registrada.');
+  const rows = [];
   for (const record of [...reservations].sort(byCreatedDescending)) {
     const fields = record.campos ?? {};
     const row = element('tr');
@@ -339,13 +432,13 @@ function renderReservations(reservations, demands, limits) {
       actions.append(recordAction('Cancelar', 'budget-release', 'reservation', record.id));
     }
     row.append(actions);
-    body.append(row);
+    rows.push(row);
   }
-  card.append(table);
+  appendPaged(card, table, rows, states, 'Reservas', 'Nenhuma reserva encontrada.', [2], 5);
   return card;
 }
 
-function renderLinkages(linkages, demands, limits) {
+function renderLinkages(linkages, demands, limits, states) {
   const demandNames = new Map(demands.map((demand) => [
     demand.id,
     `${demand.campos?.unidade ?? ''} — ${demand.campos?.objetoSistema ?? demand.id}`
@@ -355,8 +448,7 @@ function renderLinkages(linkages, demands, limits) {
   const table = tableWithHeaders([
     'Limite', 'Iniciativa', 'Tipo', 'Identificador', 'Vinculado', 'Empenhado', 'Ações'
   ]);
-  const body = table.querySelector('tbody');
-  if (!linkages.length) appendEmpty(body, 7, 'Nenhuma vinculação financeira registrada.');
+  const rows = [];
   for (const record of [...linkages].sort(byCreatedDescending)) {
     const fields = record.campos ?? {};
     const row = element('tr');
@@ -375,24 +467,24 @@ function renderLinkages(linkages, demands, limits) {
       actions.append(recordAction('Registrar empenho', 'budget-commitment', 'linkage', record.id));
     }
     row.append(actions);
-    body.append(row);
+    rows.push(row);
   }
-  card.append(table);
+  appendPaged(card, table, rows, states, 'Vinculações e empenhos', 'Nenhuma vinculação financeira encontrada.', [4, 5], 6);
   return card;
 }
 
-function renderMovements(movements, limits) {
+function renderMovements(movements, limits, states) {
   const limitNames = new Map(limits.map((limit) => [limit.id, limitLabel(limit)]));
   const card = section('Histórico de movimentações', 'Registro append-only das alterações de limite, reservas e vinculações.');
   const table = tableWithHeaders([
     'Data', 'Limite', 'Movimentação', 'Valor', 'Justificativa', 'Usuário'
   ]);
-  const body = table.querySelector('tbody');
+  const rows = [];
   const ordered = [...movements].sort(byCreatedDescending);
-  if (!ordered.length) appendEmpty(body, 6, 'Nenhuma movimentação registrada.');
   for (const record of ordered) {
     const row = element('tr');
     const createdAt = record.createdAt?.toDate?.();
+    row.dataset.sortDate = createdAt ? String(createdAt.getTime()) : '';
     for (const value of [
       createdAt ? createdAt.toLocaleString('pt-BR') : '—',
       limitNames.get(record.limiteId) ?? record.limiteId,
@@ -401,9 +493,9 @@ function renderMovements(movements, limits) {
       record.justificativa,
       record.usuarioId
     ]) row.append(element('td', '', value ?? ''));
-    body.append(row);
+    rows.push(row);
   }
-  card.append(table);
+  appendPaged(card, table, rows, states, 'Histórico de movimentações', 'Nenhuma movimentação encontrada.', [3], -1, 0);
   return card;
 }
 
@@ -425,12 +517,26 @@ function tableWithHeaders(headers) {
   return wrapper;
 }
 
-function appendEmpty(body, columns, message) {
-  const row = element('tr');
-  const cell = element('td', 'empty-state', message);
-  cell.colSpan = columns;
-  row.append(cell);
-  body.append(row);
+function appendPaged(card, wrapper, rows, states, title, emptyMessage, moneyColumns, actionColumn = -1, dateColumn = -1) {
+  const table = wrapper.querySelector('table');
+  const headers = [...table.querySelectorAll('thead th')];
+  const sorters = headers.map((_, index) => {
+    if (index === actionColumn) return null;
+    return (row) => {
+      const value = row.children[index].textContent;
+      if (moneyColumns.includes(index)) return formattedMoneySortValue(value);
+      if (index === dateColumn) return row.dataset.sortDate ? Number(row.dataset.sortDate) : null;
+      if (title === 'Relatório consolidado' && index === 2) return Number(value);
+      return value;
+    };
+  });
+  for (const row of rows) {
+    for (const index of moneyColumns) row.children[index].classList.add('numeric-cell');
+  }
+  const state = states[title] ??= {};
+  const pagination = createTableController({ table, title, state, sorters, emptyMessage, renderRow: (row) => row });
+  pagination.setItems(rows);
+  card.append(wrapper, pagination.controls);
 }
 
 function recordAction(label, action, key, id) {

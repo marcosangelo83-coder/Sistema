@@ -1,0 +1,4 @@
+interface:
+  display_name: "Frontend SEGES"
+  short_description: "Moderniza filtros, busca e telas sem alterar regras do sistema"
+  brand_color: "#164B69"
