@@ -4,6 +4,8 @@ import { formatFieldValue } from '../config/datasets.js';
 import { BUDGET_LINK_IDENTIFIERS } from '../services/budget-link.js';
 import { NEW_OPTION, NOT_APPLICABLE } from '../services/contract-catalog.js';
 import { parseMoneyToCents } from '../utils/money.js';
+import { filterControl, filterOptions } from './dashboard-view.js';
+import { dashboardValue } from '../services/dashboard-report.js';
 
 let budgetLabels = new Map();
 
@@ -25,6 +27,12 @@ export function budgetLabel(record) {
 }
 
 const tableStates = new WeakMap();
+const recordFilters = new WeakMap();
+const bulkSelections = new WeakMap();
+
+export function selectedDemandIds(host) {
+  return [...(bulkSelections.get(host)?.ids ?? [])];
+}
 
 function fieldDisplay(field, record) {
   const value = field.type === 'select'
@@ -37,43 +45,52 @@ function fieldDisplay(field, record) {
   return value || formatFieldValue(field, record.campos?.[field.key]);
 }
 
-function renderTable(dataset, records, canEditRecord, state) {
+function renderTable(dataset, records, canEditRecord, state, selection) {
   const canEditAny = records.some(canEditRecord);
   const hasIdColumn = dataset.id === 'demandas';
+  const actionsFirst = hasIdColumn;
   const wrapper = element('div', 'table-scroll');
   const table = element('table', 'data-table');
   const head = element('thead');
   const headingRow = element('tr');
+  if (actionsFirst) headingRow.append(element('th', '', 'Ações'));
   if (hasIdColumn) headingRow.append(element('th', '', 'ID'));
   for (const field of dataset.fields) headingRow.append(element('th', '', field.label));
   headingRow.append(element('th', '', 'Situação'));
-  if (canEditAny) headingRow.append(element('th', '', 'Ações'));
+  if (canEditAny && !actionsFirst) headingRow.append(element('th', '', 'Ações'));
   head.append(headingRow);
 
   const body = element('tbody');
   table.append(head, body);
   const sorters = [
+    ...(actionsFirst ? [null] : []),
     ...(hasIdColumn ? [(record) => record.id] : []),
     ...dataset.fields.map((field) => (record) =>
       field.type === 'money' || field.type === 'number'
         ? record.campos?.[field.key] ?? null
         : fieldDisplay(field, record)),
     (record) => record.ativo === false ? 'Inativo' : 'Ativo',
-    ...(canEditAny ? [null] : [])
+    ...(canEditAny && !actionsFirst ? [null] : [])
   ];
   const pagination = createTableController({
     table, title: dataset.label, state, sorters,
     emptyMessage: 'Nenhum registro encontrado.',
     renderRow: (record) => {
       const row = element('tr');
-      if (hasIdColumn) row.append(element('td', 'record-id', record.id));
-      for (const field of dataset.fields) {
-        const cell = element('td', field.type === 'money' ? 'numeric-cell' : '', fieldDisplay(field, record));
-        row.append(cell);
-      }
-      row.append(element('td', '', record.ativo === false ? 'Inativo' : 'Ativo'));
-      if (canEditAny) {
+      const makeActions = () => {
         const actions = element('td', 'row-actions');
+        if (selection && record.ativo !== false) {
+          const checkbox = element('input');
+          checkbox.type = 'checkbox';
+          checkbox.checked = selection.ids.has(record.id);
+          checkbox.setAttribute('aria-label', `Selecionar iniciativa ${record.id}`);
+          checkbox.addEventListener('change', () => {
+            if (checkbox.checked) selection.ids.add(record.id);
+            else selection.ids.delete(record.id);
+            selection.update();
+          });
+          actions.append(checkbox);
+        }
         if (canEditRecord(record)) {
           actions.append(actionButton('Editar', 'edit-record', 'button button-small', dataset.id, record.id));
           actions.append(actionButton(
@@ -84,8 +101,21 @@ function renderTable(dataset, records, canEditRecord, state) {
             record.id
           ));
         }
-        row.append(actions);
+        if (hasIdColumn) {
+          actions.append(actionButton('Histórico', 'demand-history', 'button button-small button-secondary', dataset.id, record.id));
+        }
+        return actions;
+      };
+      if (actionsFirst) row.append(makeActions());
+      if (hasIdColumn) row.append(element('td', 'record-id', record.id));
+      for (const field of dataset.fields) {
+        const className = field.type === 'money' ? 'numeric-cell'
+          : dataset.id === 'demandas' && ['justificativa', 'justificativaUrgencia'].includes(field.key)
+            ? 'justification-cell' : '';
+        row.append(element('td', className, fieldDisplay(field, record)));
       }
+      row.append(element('td', '', record.ativo === false ? 'Inativo' : 'Ativo'));
+      if (canEditAny && !actionsFirst) row.append(makeActions());
       return row;
     }
   });
@@ -96,19 +126,25 @@ function renderTable(dataset, records, canEditRecord, state) {
   return container;
 }
 
-export function renderFilteredRecords(host, dataset, records, query, includeInactive, canEditRecord) {
+export function filterRecords(dataset, records, query, includeInactive, selections = {}) {
   const needle = query.trim().toLocaleLowerCase('pt-BR');
-  const filtered = records.filter((record) => {
+  return records.filter((record) => {
     if (!includeInactive && record.ativo === false) return false;
+    if (Object.entries(selections).some(([key, values]) =>
+      values.size && !values.has(dashboardValue(record, key)))) return false;
     if (!needle) return true;
     return dataset.fields.some((field) =>
       String(record.campos?.[field.key] ?? '').toLocaleLowerCase('pt-BR').includes(needle)
     );
   });
+}
+
+export function renderFilteredRecords(host, dataset, records, query, includeInactive, canEditRecord) {
+  const filtered = filterRecords(dataset, records, query, includeInactive, recordFilters.get(host));
   const state = tableStates.get(host) ?? {};
   state.page = 0;
   tableStates.set(host, state);
-  host.replaceChildren(renderTable(dataset, filtered, canEditRecord, state));
+  host.replaceChildren(renderTable(dataset, filtered, canEditRecord, state, bulkSelections.get(host)));
 }
 
 /** Carrega e renderiza os cadastros sem inserir valores de origem como HTML. */
@@ -137,6 +173,7 @@ export async function renderDatasetPage(
   );
 
   const toolbar = element('div', 'toolbar');
+  if (dataset.id === 'demandas') toolbar.classList.add('initiative-toolbar');
   const searchControl = createCompactSearch('Buscar nos registros', 'Buscar nos registros...');
   const search = searchControl.input;
   search.dataset.action = 'search-records';
@@ -152,7 +189,9 @@ export async function renderDatasetPage(
   inactiveLabel.prepend(inactiveToggle);
   const panel = createFilterPanel();
   panel.content.append(inactiveLabel);
-  inactiveToggle.addEventListener('change', () => panel.setCount(inactiveToggle.checked ? 1 : 0));
+  if (dataset.id !== 'demandas') {
+    inactiveToggle.addEventListener('change', () => panel.setCount(inactiveToggle.checked ? 1 : 0));
+  }
   toolbar.append(panel.wrapper);
   content.append(heading, toolbar);
 
@@ -162,6 +201,60 @@ export async function renderDatasetPage(
     const records = await repository.list(dataset);
     if (!content.isConnected || !isCurrentPage()) return [];
     const tableHost = element('div', 'table-host');
+    if (dataset.id === 'demandas') {
+      if (permissions.canBulkEdit) {
+        const button = actionButton('Alterar em massa', 'bulk-edit-demands', 'button button-secondary');
+        const status = element('span', 'muted');
+        status.setAttribute('aria-live', 'polite');
+        const selection = {
+          ids: new Set(),
+          update() {
+            button.disabled = selection.ids.size === 0;
+            status.textContent = `${selection.ids.size} iniciativa(s) selecionada(s)`;
+          }
+        };
+        selection.update();
+        bulkSelections.set(tableHost, selection);
+        toolbar.append(button, status);
+      }
+      const filters = dataset.fields.map(({ key, label }) => [key, label]);
+      const selections = Object.fromEntries(filters.map(([key]) => [key, new Set()]));
+      recordFilters.set(tableHost, selections);
+      const grid = element('div', 'dashboard-filter-grid');
+      grid.dataset.view = 'restricted';
+      const update = () => {
+        panel.setCount(Object.values(selections).filter((values) => values.size).length
+          + (inactiveToggle.checked ? 1 : 0));
+        renderFilteredRecords(tableHost, dataset, records, search.value, inactiveToggle.checked, permissions.canEditRecord);
+      };
+      for (const [key, label] of filters) {
+        grid.append(filterControl(key, filterOptions(records, key), label, selections[key], update));
+      }
+      panel.content.prepend(grid);
+      inactiveToggle.addEventListener('change', () => panel.setCount(
+        Object.values(selections).filter((values) => values.size).length + (inactiveToggle.checked ? 1 : 0)
+      ));
+      const clear = element('button', 'button button-secondary', 'Limpar filtros');
+      clear.type = 'button';
+      clear.addEventListener('click', () => {
+        Object.values(selections).forEach((values) => values.clear());
+        for (const checkbox of grid.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
+        for (const input of grid.querySelectorAll('input[type="search"]')) {
+          input.value = '';
+          input.dispatchEvent(new Event('input'));
+        }
+        for (const summary of grid.querySelectorAll('summary')) {
+          summary.textContent = 'Todos';
+          const label = summary.closest('.dashboard-filter').querySelector('.filter-label').textContent;
+          summary.setAttribute('aria-label', `Filtrar por ${label}: todos`);
+        }
+        inactiveToggle.checked = false;
+        search.value = '';
+        searchControl.updateLabel();
+        update();
+      });
+      toolbar.append(clear);
+    }
     renderFilteredRecords(tableHost, dataset, records, '', false, permissions.canEditRecord);
     loading.remove();
     content.append(tableHost);
@@ -171,6 +264,138 @@ export async function renderDatasetPage(
     loading.className = 'form-error';
     return [];
   }
+}
+
+export function openDemandHistory(root, dataset, record, events) {
+  const dialog = element('dialog', 'record-dialog');
+  const heading = element('div', 'dialog-heading');
+  heading.append(
+    element('h2', '', `Histórico da iniciativa ${record.id}`),
+    actionButton('Fechar', 'close-dialog', 'button button-quiet')
+  );
+  const list = element('div', 'history-list');
+  const display = (key, value) => {
+    if (value === null || value === undefined || value === '') return 'Não informado';
+    const field = dataset.fields.find((item) => item.key === key);
+    if (typeof value === 'object') return JSON.stringify(value);
+    return field ? fieldDisplay(field, { campos: { [key]: value } }) : String(value);
+  };
+  for (const event of events) {
+    const item = element('section', 'history-entry');
+    const date = event.createdAt?.toDate ? event.createdAt.toDate().toLocaleString('pt-BR') : 'Data indisponível';
+    const actor = event.detalhes?.usuarioNome
+      ? `${event.detalhes.usuarioNome} (${event.usuarioId})` : event.usuarioId;
+    item.append(element('h3', '', `${event.acao} · ${date}`), element('p', 'muted', `Usuário: ${actor}`));
+    const changes = event.detalhes?.alteracoes;
+    if (changes && typeof changes === 'object' && Object.keys(changes).length) {
+      const entries = element('ul', 'history-changes');
+      for (const [key, change] of Object.entries(changes)) {
+        const label = dataset.fields.find((field) => field.key === key)?.label ?? key;
+        entries.append(element('li', '', `${label}: ${display(key, change.anterior)} → ${display(key, change.novo)}`));
+      }
+      item.append(entries);
+    } else if (Object.hasOwn(event.detalhes ?? {}, 'ativoAnterior')) {
+      const active = event.detalhes.ativoNovo ?? (event.acao === 'RESTAURAR');
+      item.append(element('p', '', `Situação: ${event.detalhes.ativoAnterior === false ? 'Inativo' : 'Ativo'} → ${active ? 'Ativo' : 'Inativo'}`));
+    } else {
+      item.append(element('p', 'muted', 'Detalhes dos campos não disponíveis para este evento.'));
+    }
+    list.append(item);
+  }
+  if (!events.length) list.append(element('p', 'muted', 'Nenhum evento de histórico encontrado.'));
+  dialog.append(heading, list);
+  root.append(dialog);
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      dialog.close();
+    }
+  });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.showModal();
+}
+
+export function openBulkDemandDialog(root, dataset, records, { units, budgetOptions }) {
+  const dialog = element('dialog', 'record-dialog');
+  const form = element('form', 'bulk-demand-form');
+  form.dataset.recordIds = JSON.stringify(records.map((record) => record.id));
+  const heading = element('div', 'dialog-heading');
+  heading.append(element('h2', '', 'Alterar iniciativas em massa'),
+    actionButton('Fechar', 'close-dialog', 'button button-quiet'));
+  const summary = element('p', 'muted', `${records.length} iniciativa(s) selecionada(s), inclusive fora da página ou dos filtros atuais.`);
+  const fieldLabel = element('label', 'field-label', 'Campo a alterar');
+  const fieldSelect = element('select', 'field-input');
+  fieldSelect.name = 'field';
+  fieldSelect.required = true;
+  fieldSelect.append(new Option('Selecione...', ''));
+  for (const field of dataset.fields) fieldSelect.append(new Option(field.label, field.key));
+  fieldLabel.append(fieldSelect);
+  const valueHost = element('div');
+  fieldSelect.addEventListener('change', () => {
+    const field = dataset.fields.find((item) => item.key === fieldSelect.value);
+    if (!field) {
+      valueHost.replaceChildren();
+      return;
+    }
+    let control;
+    if (field.type === 'checkbox') {
+      control = element('label', 'field-label', 'Novo valor');
+      const select = element('select', 'field-input');
+      select.name = 'value';
+      select.required = true;
+      select.append(new Option('Selecione...', ''), new Option('Sim', 'true'), new Option('Não', 'false'));
+      control.append(select);
+    } else {
+      const inputField = ['contract', 'contractItem'].includes(field.type)
+        ? { ...field, type: 'text', label: 'Novo valor' }
+        : { ...field, label: 'Novo valor' };
+      control = createFieldControl(inputField, '', null, budgetOptions, null, { units });
+      control.querySelector('input, select, textarea').name = 'value';
+    }
+    valueHost.replaceChildren(control);
+  });
+  const note = element('p', 'muted',
+    'Um campo será alterado por vez. Valores vazios limpam campos opcionais. Contratos e itens devem estar cadastrados; dependências inválidas serão informadas por iniciativa.');
+  const output = element('div', 'bulk-results');
+  output.dataset.bulkResults = '';
+  output.setAttribute('role', 'status');
+  const footer = element('div', 'dialog-actions');
+  const submit = element('button', 'button button-primary', 'Aplicar alteração');
+  submit.type = 'submit';
+  footer.append(actionButton('Fechar', 'close-dialog', 'button button-secondary'), submit);
+  form.append(heading, summary, fieldLabel, valueHost, note, output, footer);
+  dialog.append(form);
+  root.append(dialog);
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (form.dataset.busy !== 'true') dialog.close();
+    }
+  });
+  dialog.addEventListener('cancel', (event) => {
+    if (form.dataset.busy === 'true') event.preventDefault();
+  });
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.showModal();
+}
+
+export function bulkDemandValues(form, dataset) {
+  const data = new FormData(form);
+  const field = dataset.fields.find((item) => item.key === data.get('field'));
+  if (!field) throw new Error('Selecione um campo válido.');
+  const input = String(data.get('value') ?? '').trim();
+  if (field.type === 'checkbox') {
+    if (!['true', 'false'].includes(input)) throw new Error('Selecione Sim ou Não.');
+    return { key: field.key, value: input === 'true' };
+  }
+  if (field.required && !input) throw new Error(`Informe o campo "${field.label}".`);
+  if (field.type === 'money') return { key: field.key, value: parseMoneyToCents(input) };
+  if (field.type === 'number') {
+    const value = input ? Number(input) : null;
+    if (value !== null && !Number.isFinite(value)) throw new Error('Informe um número válido.');
+    return { key: field.key, value };
+  }
+  return { key: field.key, value: input };
 }
 
 function createFieldControl(

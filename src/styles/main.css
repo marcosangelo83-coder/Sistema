@@ -870,6 +870,10 @@ textarea.field-input {
   margin-bottom: 1rem;
 }
 
+.initiative-toolbar .filter-panel:has(.filter-panel-content:not([hidden])) {
+  flex-basis: 100%;
+}
+
 .search-input {
   max-width: 26rem;
   margin-right: auto;
@@ -941,6 +945,11 @@ textarea.field-input {
   z-index: 1;
 }
 
+.data-table td.justification-cell {
+  min-width: 24rem;
+  max-width: 32rem;
+}
+
 .data-table tbody tr:hover {
   background: #f3f9fa;
 }
@@ -956,6 +965,26 @@ textarea.field-input {
   display: flex;
   gap: 0.4rem;
   white-space: nowrap;
+}
+
+.history-list,
+.bulk-results {
+  overflow-wrap: anywhere;
+}
+
+.history-entry {
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.history-entry h3,
+.history-entry p {
+  margin: 0.3rem 0;
+}
+
+.history-changes,
+.bulk-result-list {
+  padding-left: 1.4rem;
 }
 
 .empty-state {

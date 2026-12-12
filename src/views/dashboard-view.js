@@ -160,7 +160,7 @@ function tableCard(states, title, description, headings, rows, totals, emptyMess
   return card;
 }
 
-function filterOptions(records, key) {
+export function filterOptions(records, key) {
   const options = new Map();
   const field = getDataset('demandas').fields.find((item) => item.key === key);
   if (key === 'statusOrcamento') {
@@ -176,7 +176,7 @@ function filterOptions(records, key) {
   return [...options].sort(([a], [b]) => a.localeCompare(b, 'pt-BR', { numeric: true }));
 }
 
-function filterControl(key, values, label, selection, onChange) {
+export function filterControl(key, values, label, selection, onChange) {
   const wrapper = element('div', 'dashboard-filter');
   wrapper.dataset.filter = key;
   const labelNode = element('span', 'filter-label', label);

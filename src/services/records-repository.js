@@ -2,12 +2,16 @@ import {
   collection,
   doc,
   getDocs,
+  query,
   runTransaction,
   serverTimestamp,
+  where,
   writeBatch
 } from 'firebase/firestore';
 import { createPublicDemandProjection } from './public-demand-projection.js';
 import { preserveLegacyDemandStatus } from './demand-status.js';
+import { validateBudgetLink } from './budget-link.js';
+import { NOT_APPLICABLE } from './contract-catalog.js';
 import { validatedUnitScope } from './unit-hierarchy.js';
 import { prepareUnitSync } from './unit-sync.js';
 import {
@@ -50,13 +54,77 @@ function auditPayload(action, collectionName, recordId, userId, details = {}) {
   };
 }
 
+export function demandFieldChanges(before = {}, after = {}) {
+  const changes = {};
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const previous = before[key] ?? null;
+    const next = after[key] ?? null;
+    if (JSON.stringify(previous) !== JSON.stringify(next)) {
+      changes[key] = { anterior: previous, novo: next };
+    }
+  }
+  return changes;
+}
+
+export function prepareBulkDemandFields(dataset, previous, key, value, catalog) {
+  const field = dataset.fields.find((item) => item.key === key);
+  if (dataset.id !== 'demandas' || !field) throw new Error('Campo de iniciativa inválido.');
+  if (field.type === 'checkbox' && typeof value !== 'boolean') throw new Error('Valor booleano inválido.');
+  if (field.type === 'money' && value !== null && !Number.isSafeInteger(value)) throw new Error('Valor monetário inválido.');
+  if (field.type === 'number' && value !== null && !Number.isFinite(value)) throw new Error('Número inválido.');
+  if (!['checkbox', 'money', 'number'].includes(field.type) && typeof value !== 'string') {
+    throw new Error('Valor de campo inválido.');
+  }
+  if (field.required && !value) throw new Error(`Informe o campo "${field.label}".`);
+  if (field.type === 'select' && value && !field.options.some(([option]) => option === value)) {
+    throw new Error(`Valor inválido para "${field.label}".`);
+  }
+  const fields = { ...previous, [key]: value };
+  if (!['DESPESA_CONTINUADA', 'PROJETO'].includes(fields.tipoDespesa)) {
+    throw new Error('A iniciativa precisa ter um Tipo de Iniciativa válido.');
+  }
+  if (fields.exigenciaLegal === true && !String(fields.normaLegal ?? '').trim()) {
+    throw new Error('Informe a norma legal na edição individual.');
+  }
+  if (fields.urgente === true
+    && (!String(fields.prazoUrgencia ?? '').trim() || !String(fields.justificativaUrgencia ?? '').trim())) {
+    throw new Error('Informe o prazo e a justificativa da urgência na edição individual.');
+  }
+  const linkError = validateBudgetLink(fields);
+  if (linkError) throw new Error(linkError);
+  if (['contratacao', 'itemContrato'].includes(key)) {
+    const contract = fields.contratacao;
+    const item = fields.itemContrato;
+    if (contract && contract !== NOT_APPLICABLE && !catalog.contractNames.includes(contract)) {
+      throw new Error('Cadastre o contrato antes de usá-lo na alteração em massa.');
+    }
+    if (item && !(catalog.itemsByContract[contract] ?? []).includes(item)) {
+      throw new Error('O item deve pertencer ao contrato da iniciativa. Ajuste-o individualmente.');
+    }
+  }
+  return fields;
+}
+
+export async function processBulkDemandUpdates(repository, dataset, records, key, value, userId, actorName, catalog) {
+  const results = [];
+  for (const record of records) {
+    try {
+      const changed = await repository.updateDemandField(dataset, record, key, value, userId, actorName, catalog);
+      results.push({ id: record.id, status: changed ? 'updated' : 'unchanged' });
+    } catch (error) {
+      results.push({ id: record.id, status: 'failed', error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return results;
+}
+
 export function createRecordsRepository(db) {
   async function list(dataset) {
     const snapshot = await getDocs(collection(db, dataset.collection));
     return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
   }
 
-  async function save(dataset, fields, userId, recordId = crypto.randomUUID(), unitRecords = []) {
+  async function save(dataset, fields, userId, recordId = crypto.randomUUID(), unitRecords = [], actorName = '') {
     const recordRef = doc(db, dataset.collection, recordId);
     const auditRef = doc(collection(db, 'auditoria'));
 
@@ -115,13 +183,57 @@ export function createRecordsRepository(db) {
         existing.exists() ? 'ATUALIZAR' : 'CRIAR',
         dataset.collection,
         recordId,
-        userId
+        userId,
+        dataset.id === 'demandas'
+          ? { usuarioNome: actorName, alteracoes: demandFieldChanges(previous.campos, savedFields) }
+          : {}
       ));
     });
     return recordId;
   }
 
-  async function setActive(dataset, record, active, userId) {
+  async function listDemandHistory(recordId) {
+    const snapshot = await getDocs(query(
+      collection(db, 'auditoria'),
+      where('colecao', '==', 'demandas'),
+      where('registroId', '==', recordId)
+    ));
+    return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  }
+
+  async function updateDemandField(dataset, record, key, value, userId, actorName, catalog) {
+    const recordRef = doc(db, 'demandas', record.id);
+    const auditRef = doc(collection(db, 'auditoria'));
+    return runTransaction(db, async (transaction) => {
+      const [snapshot, profile] = await Promise.all([
+        transaction.get(recordRef),
+        transaction.get(doc(db, 'perfisAcesso', userId))
+      ]);
+      if (!profile.exists() || profile.data().ativo !== true || profile.data().perfil !== 'ADMINISTRADOR') {
+        throw new Error('A alteração em massa exige perfil de administrador ativo.');
+      }
+      if (!snapshot.exists() || snapshot.data().ativo === false) {
+        throw new Error('A iniciativa não existe ou está inativa.');
+      }
+      const previous = snapshot.data();
+      if (Object.keys(demandFieldChanges(record.campos, previous.campos)).length) {
+        throw new Error('A iniciativa foi alterada por outro usuário. Atualize a página e tente novamente.');
+      }
+      const fields = prepareBulkDemandFields(dataset, previous.campos, key, value, catalog);
+      const changes = demandFieldChanges(previous.campos, fields);
+      if (!Object.keys(changes).length) return false;
+      transaction.set(recordRef, recordPayload(fields, userId, previous));
+      transaction.set(doc(db, 'demandasPublicas', record.id),
+        createPublicDemandProjection(record.id, fields, true, publicProjectionOptions));
+      transaction.set(auditRef, auditPayload('ATUALIZAR', 'demandas', record.id, userId, {
+        usuarioNome: actorName, origem: 'MASSA', alteracoes: changes
+      }));
+      return true;
+    });
+  }
+
+  async function setActive(dataset, record, active, userId, actorName = '') {
     const recordRef = doc(db, dataset.collection, record.id);
     const auditRef = doc(collection(db, 'auditoria'));
     await runTransaction(db, async (transaction) => {
@@ -156,7 +268,10 @@ export function createRecordsRepository(db) {
         dataset.collection,
         record.id,
         userId,
-        { ativoAnterior: current.ativo }
+        {
+          ativoAnterior: current.ativo,
+          ...(dataset.id === 'demandas' ? { ativoNovo: active, usuarioNome: actorName } : {})
+        }
       ));
     });
   }
@@ -321,5 +436,5 @@ export function createRecordsRepository(db) {
     return { imported: plan.inserted, updated: plan.updated, skipped: 0 };
   }
 
-  return { list, save, setActive, importNewRecords, previewUnitSync, synchronizeUnits };
+  return { list, save, setActive, listDemandHistory, updateDemandField, importNewRecords, previewUnitSync, synchronizeUnits };
 }
