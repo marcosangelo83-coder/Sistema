@@ -1,6 +1,6 @@
 import './styles/main.css';
 import { createFirebaseServices } from './config/firebase.js';
-import { getDataset } from './config/datasets.js';
+import { formatFieldValue, getDataset } from './config/datasets.js';
 import {
   completeFirstPasswordChange,
   createAuthAccount,
@@ -11,7 +11,7 @@ import {
   validateNewPassword,
   watchSession
 } from './services/auth-service.js';
-import { createRecordsRepository } from './services/records-repository.js';
+import { createRecordsRepository, processBulkDemandUpdates } from './services/records-repository.js';
 import { createFinancialBudgetService } from './services/financial-budget.js';
 import { createAccessProfilesService } from './services/access-profiles.js';
 import { validateBudgetLink } from './services/budget-link.js';
@@ -39,7 +39,11 @@ import { publicDashboardRecords } from './services/public-demand-projection.js';
 import { renderPublicConsultation } from './views/public-view.js';
 import {
   budgetLabel,
+  bulkDemandValues,
+  openBulkDemandDialog,
+  openDemandHistory,
   openRecordDialog,
+  selectedDemandIds,
   setContractLabels,
   renderDatasetPage,
   renderFilteredRecords,
@@ -170,6 +174,7 @@ async function renderPage() {
       || (dataset.id === 'demandas' && canCreateDemand(state.profile)),
     canEditRecord: (record) => isAdministrator(state.profile)
       || (dataset.id === 'demandas' && canManageDemand(state.profile, record)),
+    canBulkEdit: dataset.id === 'demandas' && isAdministrator(state.profile),
     allowedUnits: isAdministrator(state.profile) ? null : allowedUnitNames(state.profile)
   };
   const records = await renderDatasetPage(
@@ -434,6 +439,49 @@ async function handleClick(event) {
     button.closest('dialog')?.close();
     return;
   }
+  if (action === 'demand-history') {
+    const record = state.records.find((item) => item.id === recordId);
+    if (state.page !== 'demandas' || !record) return;
+    button.disabled = true;
+    try {
+      const events = await state.repository.listDemandHistory(record.id);
+      if (state.page === 'demandas' && button.isConnected) {
+        openDemandHistory(root, getDataset('demandas'), record, events);
+      }
+    } catch (error) {
+      showNotice(`Não foi possível carregar o histórico: ${error.message}`, 'error');
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
+  if (action === 'bulk-edit-demands') {
+    if (state.page !== 'demandas' || !isAdministrator(state.profile)) return;
+    const host = root.querySelector('.table-host');
+    const ids = host ? selectedDemandIds(host) : [];
+    const records = state.records.filter((record) => ids.includes(record.id));
+    if (!ids.length || records.length !== ids.length) {
+      showNotice('Selecione iniciativas válidas antes de alterar em massa.', 'error');
+      return;
+    }
+    button.disabled = true;
+    try {
+      const profile = await getActiveProfile(state.db, state.user);
+      if (!isAdministrator(profile)) throw new Error('A alteração em massa exige perfil de administrador ativo.');
+      state.profile = profile;
+      const units = unitSiglas(await state.repository.list(getDataset('unidades')));
+      if (state.page !== 'demandas' || !button.isConnected) return;
+      openBulkDemandDialog(root, getDataset('demandas'), records, {
+        units,
+        budgetOptions: state.budgetRecords.map((item) => [item.id, budgetLabel(item)])
+      });
+    } catch (error) {
+      showNotice(`Não foi possível iniciar a alteração em massa: ${error.message}`, 'error');
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   if (action === 'new-record' || action === 'edit-record') {
     const dataset = getDataset(datasetId);
     if (dataset.id === 'demandas') {
@@ -535,7 +583,7 @@ async function handleClick(event) {
         await renderPage();
         return;
       }
-      await state.repository.setActive(dataset, record, activate, state.user.uid);
+      await state.repository.setActive(dataset, record, activate, state.user.uid, state.profile.nome ?? '');
       state.message = activate && dataset.id === 'usuarios' && record.campos?.perfilUid
         ? 'Cadastro restaurado. Reative o perfil de acesso separadamente, se necessário.'
         : activate ? 'Cadastro restaurado.' : 'Cadastro desativado.';
@@ -550,6 +598,79 @@ async function handleClick(event) {
 
 async function handleSubmit(event) {
   const form = event.target;
+  if (form.matches('.bulk-demand-form')) {
+    event.preventDefault();
+    const submit = form.querySelector('[type="submit"]');
+    const output = form.querySelector('[data-bulk-results]');
+    const closeButtons = form.querySelectorAll('[data-action="close-dialog"]');
+    const controls = form.querySelectorAll('input, select, textarea');
+    const dialog = form.closest('dialog');
+    output.replaceChildren();
+    submit.disabled = true;
+    closeButtons.forEach((button) => { button.disabled = true; });
+    form.dataset.busy = 'true';
+    let executed = false;
+    try {
+      const dataset = getDataset('demandas');
+      const { key, value } = bulkDemandValues(form, dataset);
+      controls.forEach((control) => { control.disabled = true; });
+      const ids = JSON.parse(form.dataset.recordIds);
+      if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) {
+        throw new Error('A seleção de iniciativas é inválida.');
+      }
+      const records = ids.map((id) => state.records.find((record) => record.id === id));
+      if (records.some((record) => !record)) throw new Error('A seleção mudou. Atualize a página.');
+      const profile = await getActiveProfile(state.db, state.user);
+      if (!isAdministrator(profile)) throw new Error('A alteração em massa exige perfil de administrador ativo.');
+      state.profile = profile;
+      const field = dataset.fields.find((item) => item.key === key);
+      const displayedValue = value === '' || value === null ? '(vazio)'
+        : field.type === 'select' ? field.options.find(([option]) => option === value)?.[1] ?? String(value)
+          : formatFieldValue(field, value);
+      if (!window.confirm(
+        `Alterar "${field.label}" para "${displayedValue}" em ${records.length} iniciativa(s)? As alterações serão processadas individualmente.`
+      )) return;
+      const [contracts, items] = await Promise.all([
+        state.repository.list(getDataset('contratos')),
+        state.repository.list(getDataset('itensContrato'))
+      ]);
+      const catalog = buildContractCatalog(contracts, items);
+      const results = element('ul', 'bulk-result-list');
+      executed = true;
+      const outcomes = await processBulkDemandUpdates(
+        state.repository, dataset, records, key, value, state.user.uid, profile.nome ?? '', catalog
+      );
+      for (const outcome of outcomes) {
+        const description = outcome.status === 'updated' ? 'alterada'
+          : outcome.status === 'unchanged' ? 'sem alteração' : `falhou — ${outcome.error}`;
+        results.append(element('li', '', `${outcome.id}: ${description}.`));
+      }
+      const updated = outcomes.filter((item) => item.status === 'updated').length;
+      const unchanged = outcomes.filter((item) => item.status === 'unchanged').length;
+      const failed = outcomes.filter((item) => item.status === 'failed').length;
+      output.append(element('p', '', `Concluído: ${updated} alterada(s), ${unchanged} sem alteração e ${failed} falha(s).`), results);
+      state.message = '';
+      if (state.page === 'demandas') {
+        await renderPage();
+        const heading = root.querySelector('#page-content .page-heading h1');
+        if (heading) {
+          heading.tabIndex = -1;
+          dialog.addEventListener('close', () => {
+            if (heading.isConnected) heading.focus();
+          }, { once: true });
+        }
+      }
+    } catch (error) {
+      output.append(element('p', 'form-error',
+        `${executed ? 'O processamento ou a atualização da tela foi interrompido; verifique o histórico antes de repetir' : 'Não foi possível executar a alteração'}: ${error.message}`));
+    } finally {
+      delete form.dataset.busy;
+      submit.disabled = executed;
+      if (!executed) controls.forEach((control) => { control.disabled = false; });
+      closeButtons.forEach((button) => { button.disabled = false; });
+    }
+    return;
+  }
   if (form.matches('.finance-form')) {
     event.preventDefault();
     const action = form.dataset.financeAction;
@@ -779,7 +900,9 @@ async function handleSubmit(event) {
     const unitRecords = dataset.id === 'usuarios'
       ? await state.repository.list(getDataset('unidades'))
       : [];
-    await state.repository.save(dataset, values, state.user.uid, recordId || undefined, unitRecords);
+    await state.repository.save(
+      dataset, values, state.user.uid, recordId || undefined, unitRecords, state.profile.nome ?? ''
+    );
     form.closest('dialog').close();
     state.message = 'Cadastro salvo.';
     await renderPage();

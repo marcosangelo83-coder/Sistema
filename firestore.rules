@@ -912,6 +912,7 @@ service cloud.firestore {
     }
 
     match /auditoria/{eventId} {
+      allow read: if hasActiveProfile() && resource.data.colecao == 'demandas';
       allow create: if isAdministrator()
         && validAuditEvent();
       allow create: if hasActiveProfile()

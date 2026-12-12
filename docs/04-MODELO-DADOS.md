@@ -98,3 +98,4 @@ O saldo disponível é calculado como `orçamento atualizado - reservado - vincu
 6. As operações de criação, atualização, desativação, restauração e importação geram eventos append-only em `auditoria`.
 7. O ID do documento da demanda é exibido como coluna ID e usado como identificador estável no CSV.
 8. A revisão organizacional é incrementada nas transações de hierarquia e vínculos. Uma prévia desatualizada é recusada; publique as regras atualizadas antes da aplicação.
+9. Novas gravações de iniciativas registram em `auditoria.detalhes.alteracoes` os valores anterior e novo de cada campo alterado, junto à identificação do usuário. Eventos antigos não contêm necessariamente esses detalhes. A leitura dos eventos de iniciativas é permitida a perfis ativos autenticados.

@@ -86,6 +86,10 @@ Valide `firestore.rules` com o Emulator Suite e confirme a matriz de permissões
 
 `ADMINISTRADOR` pode gerenciar todos os cadastros. Perfis ativos com `unidadesPermitidas` podem consultar todas as iniciativas, mas criar, alterar e desativar somente iniciativas cuja unidade esteja exatamente na lista provisionada. As regras do Firestore repetem a validação. O orçamento legado e o ledger financeiro são restritos ao administrador.
 
+No cadastro de iniciativas, administradores podem selecionar registros ativos em várias páginas e alterar um campo por vez. Cada iniciativa é salva em uma transação independente; conflitos, dados inválidos e outras falhas são informados individualmente, sem desfazer os sucessos. Contratos e itens utilizados na alteração em massa devem estar previamente cadastrados, e os campos dependentes continuam sujeitos às validações existentes.
+
+Todos os usuários autenticados com perfil ativo podem consultar o histórico das iniciativas, incluindo valores anteriores, novos e a identificação do usuário. Os detalhes dos campos passam a ser registrados a partir desta versão; eventos antigos podem não contê-los, e importações antigas não permitem reconstruir o histórico por iniciativa. A consulta depende da publicação autorizada das regras atualizadas do Firestore antes do aplicativo; não fica disponível para visitantes sem autenticação.
+
 O painel legado e sua planilha ficam fora do build de Hosting para não publicar os dados-fonte. Eles podem ser abertos no servidor de desenvolvimento pelo link **Abrir painel legado**.
 
 Na interface, os registros são chamados de iniciativas. Para manter a compatibilidade, permanecem os nomes técnicos existentes, incluindo `demandas.xlsx`, sua coluna `Cód. Demanda (Siged / clarity)` e as coleções `demandas` e `demandasPublicas`.
